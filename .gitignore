@@ -1,0 +1,25 @@
+# secrets
+.env
+*.env.local
+
+# Node / React
+node_modules/
+dist/
+build/
+.next/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local database dumps
+*.dump
+*.backup

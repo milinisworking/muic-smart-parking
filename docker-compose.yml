@@ -1,0 +1,20 @@
+# Starts a local PostgreSQL 16 with the schema, rules and mock data loaded.
+#   docker compose up -d          -> start (first start loads database/*.sql)
+#   docker compose down -v        -> stop AND wipe data (next start reloads the seed)
+services:
+  db:
+    image: postgres:16
+    container_name: muic-parking-db
+    environment:
+      POSTGRES_DB: parking
+      POSTGRES_USER: parking_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_locally}
+      TZ: Asia/Bangkok
+      PGTZ: Asia/Bangkok
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./database:/docker-entrypoint-initdb.d:ro   # runs 01_, 02_, 03_ in order (tests/ is skipped)
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:
