@@ -1,11 +1,12 @@
-# MUIC Smart Parking Locator — simulation prototype (Team T04)
+# MUIC Smart Parking Locator (Team T04)
 
-A **clearly labelled parking-availability simulation** for two MUIC parking zones
-(Aditayathorn Building car park and the Physics open lot). It has an operator
-update screen and a driver-facing comparison showing availability, observation time and freshness.
+The repository includes a Vue frontend for driver-facing parking availability
+and operator reports, plus a PostgreSQL schema and data rules. The frontend is
+configured for a backend API, but the backend implementation and API
+specification are not yet present in this repository.
 
-> ⚠️ All data is **simulated**. The prototype does not measure real parking
-> availability and makes no claim to reduce congestion.
+> In development, `VITE_USE_MOCK=true` uses browser fixtures. Mock data is not
+> live parking information; the UI labels manual or simulated API snapshots.
 
 ## Team
 
@@ -13,7 +14,7 @@ update screen and a driver-facing comparison showing availability, observation t
 |---|---|
 | Milin Amornruttanadecha | Database (schema, data rules, mock data, DB tests) |
 | Aleksei Petukhov | _to fill in_ |
-| Pinyada Suthisopha-aphorn | _to fill in_ |
+| Pinyada Suthisopha-aphorn | figma design, front-end |
 
 ## Repository layout
 
@@ -21,13 +22,34 @@ update screen and a driver-facing comparison showing availability, observation t
 muic-smart-parking/
 ├── database/          PostgreSQL schema, rules, mock seed data, tests  ← see database/README.md
 ├── backend/           API (to be added by the backend owner)
-├── frontend/          Operator screen + driver view (to be added)
+├── frontend/          Parkly Vue frontend (driver + operator workflows)
 ├── docs/              Reports, diagrams, user-feedback notes
 ├── docker-compose.yml Local PostgreSQL with the mock data pre-loaded
 └── .env.example       Copy to .env for local settings (never commit .env)
 ```
 
 ## Getting started
+
+### Run the frontend
+
+```bash
+cd frontend
+npm install
+npm run type-check
+npm run lint
+npm test
+npm run build
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000). Configure `frontend/.env`
+from [frontend/.env.example](frontend/.env.example) to point to a backend API.
+Mock mode is available for frontend development with `VITE_USE_MOCK=true`.
+The backend API contract is not yet available; see
+[frontend/README.md](frontend/README.md) and
+[frontend/OPEN_QUESTIONS.md](frontend/OPEN_QUESTIONS.md).
+
+### Database setup (optional)
 
 ```bash
 git clone https://github.com/<owner>/muic-smart-parking.git
