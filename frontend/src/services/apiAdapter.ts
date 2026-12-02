@@ -12,6 +12,8 @@ import {
   type OperatorReport,
   type OperatorReportInput,
   type OperatorReportResult,
+  type OperatorSpotReport,
+  type OperatorSpotReportInput,
   type SignupInput,
   type ZoneListResult,
   type ZonePayload,
@@ -157,5 +159,21 @@ export const apiAdapter = {
       },
     })
     return requireReportList(response)
+  },
+  async submitSpotReport(input: OperatorSpotReportInput): Promise<OperatorSpotReport> {
+    if (USE_MOCK) return (await mockMode()).mockSubmitSpotReport(input)
+    throw new ApiError({
+      code: 'FEATURE_UNSUPPORTED',
+      message: 'Individual parking-spot reports are not supported by the configured API.',
+      status: 501,
+    })
+  },
+  async spotReports(zoneId?: string): Promise<OperatorSpotReport[]> {
+    if (USE_MOCK) return (await mockMode()).mockSpotReports(zoneId)
+    throw new ApiError({
+      code: 'FEATURE_UNSUPPORTED',
+      message: 'Individual parking-spot reports are not supported by the configured API.',
+      status: 501,
+    })
   },
 }

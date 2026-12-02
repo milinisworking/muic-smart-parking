@@ -6,6 +6,8 @@ import type {
   OperatorReport,
   OperatorReportInput,
   OperatorReportResult,
+  OperatorSpotReport,
+  OperatorSpotReportInput,
   SignupInput,
   UserRole,
   ZoneListResult,
@@ -15,6 +17,7 @@ import { initialOperatorEntries, initialZones } from './data'
 const MOCK_AUTH_KEY = 'parkly-mock-auth'
 const MOCK_USERS_KEY = 'parkly-mock-users'
 const MOCK_REPORTS_KEY = 'parkly-mock-reports'
+const MOCK_SPOT_REPORTS_KEY = 'parkly-mock-spot-reports'
 const MOCK_ZONES_KEY = 'parkly-mock-zones'
 const MOCK_PROFILES_KEY = 'parkly-mock-profiles'
 const MOCK_OPERATOR_EMAIL = 'operator1@gmail.com'
@@ -70,7 +73,7 @@ function loadReports(): OperatorReport[] {
   const now = new Date().toISOString()
   return initialOperatorEntries.map((entry) => ({
     id: String(entry.id),
-    zoneId: 'park-2',
+    zoneId: 'phy',
     value: entry.value,
     observedAt: now,
     source: 'simulated',
@@ -79,6 +82,27 @@ function loadReports(): OperatorReport[] {
     reason: entry.reason,
     createdAt: now,
   }))
+}
+
+function loadSpotReports(): OperatorSpotReport[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(MOCK_SPOT_REPORTS_KEY) ?? '[]')
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((report): report is OperatorSpotReport =>
+      isRecord(report)
+      && typeof report.id === 'string'
+      && typeof report.zoneId === 'string'
+      && typeof report.sectionId === 'string'
+      && typeof report.spotNumber === 'number'
+      && Number.isInteger(report.spotNumber)
+      && report.spotNumber > 0
+      && typeof report.available === 'boolean'
+      && typeof report.observedAt === 'string'
+      && typeof report.createdAt === 'string',
+    )
+  } catch {
+    return []
+  }
 }
 
 function currentUser(): ApiUser | null {
@@ -311,6 +335,22 @@ export async function mockSubmitReport(input: OperatorReportInput): Promise<Oper
     localStorage.setItem(MOCK_ZONES_KEY, JSON.stringify(zones))
   }
   return report
+}
+
+export async function mockSubmitSpotReport(input: OperatorSpotReportInput): Promise<OperatorSpotReport> {
+  const report: OperatorSpotReport = {
+    id: `mock-${crypto.randomUUID()}`,
+    ...input,
+    createdAt: new Date().toISOString(),
+  }
+  const reports = loadSpotReports()
+  localStorage.setItem(MOCK_SPOT_REPORTS_KEY, JSON.stringify([report, ...reports]))
+  return report
+}
+
+export async function mockSpotReports(zoneId?: string): Promise<OperatorSpotReport[]> {
+  const reports = loadSpotReports()
+  return zoneId ? reports.filter((report) => report.zoneId === zoneId) : reports
 }
 
 export async function mockReports(filters: {

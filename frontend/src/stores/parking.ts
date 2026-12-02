@@ -1,8 +1,13 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { ApiZone, OperatorReport } from '../api/types'
+import type { ApiZone, OperatorReport, OperatorSpotReport } from '../api/types'
 import { apiErrorFrom } from '../api/client'
-import { getOperatorReports, submitOperatorReport } from '../services/operator'
+import {
+  getOperatorReports,
+  getOperatorSpotReports,
+  submitOperatorReport,
+  submitOperatorSpotReport,
+} from '../services/operator'
 import { getZone, getZones } from '../services/zones'
 
 function messageFor(error: unknown): string {
@@ -15,8 +20,9 @@ function messageFor(error: unknown): string {
 export const useParkingStore = defineStore('parking', () => {
   const zones = ref<ApiZone[]>([])
   const entries = ref<OperatorReport[]>([])
+  const spotEntries = ref<OperatorSpotReport[]>([])
   const selectedZoneId = ref('')
-  const selectedFloor = ref('P2')
+  const selectedFloor = ref('L1')
   const selectedSpot = ref('')
   const zonesLoading = ref(false)
   const zonesError = ref('')
@@ -100,6 +106,28 @@ export const useParkingStore = defineStore('parking', () => {
     }
   }
 
+  async function loadSpotReports(): Promise<boolean> {
+    try {
+      spotEntries.value = await getOperatorSpotReports()
+      return true
+    } catch (error: unknown) {
+      reportsError.value = messageFor(error)
+      return false
+    }
+  }
+
+  async function submitSpotReport(input: {
+    zoneId: string
+    sectionId: string
+    spotNumber: number
+    available: boolean
+    observedAt: string
+  }): Promise<OperatorSpotReport> {
+    const report = await submitOperatorSpotReport(input)
+    spotEntries.value = [report, ...spotEntries.value]
+    return report
+  }
+
   async function submitReport(input: {
     zoneId: string
     available: number
@@ -128,6 +156,7 @@ export const useParkingStore = defineStore('parking', () => {
   return {
     zones,
     entries,
+    spotEntries,
     selectedZoneId,
     selectedFloor,
     selectedSpot,
@@ -151,6 +180,8 @@ export const useParkingStore = defineStore('parking', () => {
     loadZones,
     loadZone,
     loadReports,
+    loadSpotReports,
+    submitSpotReport,
     submitReport,
     showToast,
   }

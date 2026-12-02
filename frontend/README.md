@@ -51,6 +51,21 @@ No real authentication, reservation, or payment is performed.
 Reservation/session/payment routes remain unavailable unless explicitly
 enabled in mock mode; they are not part of the confirmed backend API contract.
 Do not enable the feature for a real deployment until backend endpoints exist.
+The payment screen uses a fixed image at `public/payment-qr.png`. Place the
+approved QR image at that path; until then the page shows an image placeholder.
+Payment confirmation is manual for the demo and does not verify a bank transfer.
+
+The demo spot map follows the database spot codes: Adithayathon levels `L1-L3`
+have 50 spaces each (`L1-001` through `L3-050`), while Physics rows `A-C` have
+30 spaces each (`A-01` through `C-30`). Each map page shows 10 mock spaces,
+five on either side of the lane. Pillar numbers advance by pair with each group
+(1/2, 3/4, and so on), padded to match the spot-code width. The operator can
+report a building, floor or row, spot number, and whether that spot is
+available. These per-spot reports are saved in browser storage in mock mode
+and affect the mock spot map. The current backend API only accepts zone-wide
+availability counts, so it does not support per-spot reports yet. Without mock
+mode, the form explains this and does not send an individual spot report to
+the zone-total endpoint.
 
 ## API docs and backend
 
@@ -60,3 +75,7 @@ listed in its README). Endpoint paths and payloads are isolated in
 [OPEN_QUESTIONS.md](./OPEN_QUESTIONS.md). In real mode the mock demo operator
 login does not exist; use `npm run seed:demo` in the backend and a seeded
 account such as `somchai.boo@muic-parking.mock` / `demo-pass-123`, or sign up.
+
+See [WORKFLOW.md](./WORKFLOW.md) for the screen-by-screen driver and operator
+flows, navigation, and backend behavior needed before enabling mock-only
+spot/session features with a real API.

@@ -1,4 +1,10 @@
-import type { OperatorReport, OperatorReportInput, OperatorReportResult } from '../api/types'
+import type {
+  OperatorReport,
+  OperatorReportInput,
+  OperatorReportResult,
+  OperatorSpotReport,
+  OperatorSpotReportInput,
+} from '../api/types'
 import { apiAdapter } from './apiAdapter'
 
 export function formatOperatorVerdict(report: OperatorReport): string {
@@ -14,3 +20,9 @@ export const getOperatorReports = (filters: {
   zoneId?: string
   status?: string
 }): Promise<OperatorReportResult> => apiAdapter.reports(filters)
+
+export const submitOperatorSpotReport = (input: OperatorSpotReportInput): Promise<OperatorSpotReport> =>
+  apiAdapter.submitSpotReport(input)
+
+export const getOperatorSpotReports = (zoneId?: string): Promise<OperatorSpotReport[]> =>
+  apiAdapter.spotReports(zoneId)

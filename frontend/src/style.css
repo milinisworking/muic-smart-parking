@@ -112,13 +112,26 @@ button { cursor: pointer; }
 .suggestion { margin-top: 17px; border-radius: 14px; background: #eefaff; padding: 11px 12px; color: #419ab8; font-size: 11px; line-height: 1.5; text-align: center; }
 .disclaimer { margin: 14px 0; color: #a0a7b3; font-size: 10px; line-height: 1.5; text-align: center; }
 .floor-info { display: flex; justify-content: space-between; color: #9099a9; font-size: 10px; margin: 10px 2px; }
+.spot-section-tabs { display: flex; gap: 5px; border-radius: 13px; background: #f4f5fa; padding: 4px; }
+.spot-section-tabs button { flex: 1; min-height: 40px; border: 0; border-radius: 10px; background: transparent; color: #8790a3; font-size: 12px; font-weight: 700; }
+.spot-section-tabs button.active { background: #7259ee; color: #fff; }
+.spot-page-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 7px 0; }
+.spot-page-controls button { width: 40px; min-height: 40px; border: 1px solid #e8eaf1; border-radius: 12px; background: #fff; color: #6d4aff; font-size: 24px; line-height: 1; }
+.spot-page-controls button:disabled { cursor: not-allowed; color: #c3c8d2; background: #f6f7f9; }
+.spot-page-controls span { color: #667085; font-size: 10px; text-align: center; }
 .parking-map { display: grid; grid-template-columns: 1fr .48fr 1fr; gap: 7px; border-radius: 18px; background: #fbfcfe; padding: 10px; }
-.spot-column { display: grid; grid-template-rows: repeat(10, 36px); gap: 6px; }
-.parking-spot { display: flex; align-items: center; justify-content: center; border: 1px solid #e6eaf1; border-radius: 9px; background: #f0f2f6; color: #59667b; font-size: 9px; }
+.spot-column { display: grid; grid-template-rows: repeat(5, 42px); gap: 6px; }
+.parking-spot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 1px solid #e6eaf1; border-radius: 9px; background: #f0f2f6; color: #59667b; font-size: 9px; }
+.parking-spot strong { font-size: 10px; font-weight: 700; }
 .parking-spot.occupied { color: #a0a8b6; background: #e5e8ee; }
 .parking-spot.selected { border-color: #8c6bff; background: #7458ef; color: #fff; font-weight: 750; }
 .parking-spot.available { border-color: #a8dff2; background: #fff; color: #3698ba; }
-.lane { display: grid; place-items: center; border-radius: 10px; background: #f3f5fa; color: #a7b7d1; font-size: 23px; }
+.lane { display: flex; flex-direction: column; align-items: center; justify-content: space-between; border-radius: 10px; background: #f3f5fa; color: #a7b7d1; font-size: 23px; padding: 18px 0 11px; }
+.lane small { color: #3698ba; font-size: 10px; font-weight: 700; }
+.pillar-labels { display: grid; grid-template-columns: 1fr .48fr 1fr; gap: 7px; padding: 0 10px; color: #8791a3; font-size: 10px; }
+.pillar-labels span { justify-self: center; border-radius: 5px; background: #eef1f7; padding: 7px 8px; }
+.pillar-labels span:nth-child(2) { visibility: hidden; }
+.spot-layout-note { margin: 7px 2px 0; color: #98a2b3; font-size: 9px; line-height: 1.4; text-align: center; }
 .legend { display: flex; justify-content: space-between; gap: 4px; margin: 9px 2px 12px; color: #929bad; font-size: 9px; }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { width: 7px; height: 7px; border-radius: 2px; background: #e1e5ed; }
@@ -131,15 +144,21 @@ button { cursor: pointer; }
 .progress-track { position: relative; display: grid; width: 204px; height: 204px; place-items: center; margin: 32px auto 20px; border: 11px solid #edf0f6; border-top-color: #7658ef; border-right-color: #aa55e7; border-radius: 50%; }
 .progress-track svg { position: absolute; width: 145px; color: #7b61ef; }
 .timer { color: #1d2939; font-size: 29px; font-weight: 780; letter-spacing: .08em; text-align: center; }
-.payment-qr { display: grid; width: 192px; height: 192px; grid-template-columns: repeat(13,1fr); gap: 2px; margin: 16px auto; border: 8px solid #f4f5f9; border-radius: 12px; background: #fff; padding: 5px; }
-.qr-cell { border-radius: 1px; background: transparent; }
-.qr-cell.dark { background: #1d2939; }
-.qr-center { position: absolute; display: grid; width: 28px; height: 28px; place-items: center; border-radius: 8px; background: #6d4aff; color: #fff; font-weight: 800; }
-.qr-wrap { position: relative; }
+.payment-qr-frame { display: grid; width: 208px; height: 208px; place-items: center; margin: 16px auto; border: 1px solid #e8eaf0; border-radius: 12px; background: #fff; padding: 8px; }
+.payment-qr-image { display: block; width: 100%; height: 100%; object-fit: contain; }
+.payment-qr-placeholder { display: grid; gap: 8px; justify-items: center; color: #747e90; font-size: 11px; text-align: center; }
+.payment-qr-placeholder strong { color: #29364a; font-size: 13px; }
+.payment-qr-placeholder code { color: #6d4aff; font-size: 9px; overflow-wrap: anywhere; }
 .countdown { margin: 10px 0; color: #667085; text-align: center; }
 .payment-total { display: flex; align-items: center; justify-content: space-between; border-radius: 15px; background: #f6f7fb; padding: 13px; }
 .payment-total strong { color: #6d4aff; font-size: 21px; }
 .operator-panel { border-radius: 18px; background: #f7f6fc; padding: 15px; }
+.operator-status-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.operator-status-choice > .field-label { grid-column: 1 / -1; margin: 0; }
+.operator-status-option { display: flex; min-height: 46px; align-items: center; gap: 8px; border: 1px solid #e4e8f1; border-radius: 12px; background: #fff; padding: 0 11px; color: #475467; font-size: 12px; font-weight: 650; }
+.operator-status-option:has(input:checked) { border-color: #9c83ff; background: #f4f0ff; color: #6d4aff; }
+.operator-status-option input { accent-color: #6d4aff; }
+.operator-api-note { margin: 12px 0; border-radius: 12px; background: #fff5dd; padding: 10px 12px; color: #8a5b08; font-size: 10px; line-height: 1.5; text-align: center; }
 .stepper { display: flex; align-items: center; gap: 10px; }
 .stepper button { width: 34px; height: 34px; border: 1px solid #e3def3; border-radius: 10px; background: #fff; color: #6d4aff; font-size: 19px; }
 .stepper input { width: 58px; height: 40px; border: 0; border-radius: 10px; background: #fff; color: #253148; font-size: 18px; font-weight: 750; text-align: center; }

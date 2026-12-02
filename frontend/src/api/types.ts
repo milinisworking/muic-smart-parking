@@ -75,6 +75,24 @@ export interface OperatorReportInput {
   source: ZoneSource
 }
 
+export interface OperatorSpotReport {
+  id: string
+  zoneId: string
+  sectionId: string
+  spotNumber: number
+  available: boolean
+  observedAt: string
+  createdAt: string
+}
+
+export interface OperatorSpotReportInput {
+  zoneId: string
+  sectionId: string
+  spotNumber: number
+  available: boolean
+  observedAt: string
+}
+
 export interface SignupInput {
   email: string
   password: string

@@ -108,6 +108,7 @@ team confirmation.
 - No login rate limiting yet; no OpenAPI file.
 - The five **OPEN** items above (G2–G5, plus signup affiliation default) need confirmation from the team and a matching update to `frontend/CONTRACT.md`.
 - Reservation, parking-session and payment flows are out of scope (README).
+- Operator-to-driver spot updates are not implemented end-to-end in API mode. The backend currently accepts zone-wide availability counts only; it has no per-spot status/inventory endpoint. The current operator UI submits individual spot reports only in mock mode and disables that action against the API, so those reports cannot currently update a real driver's spot map. `GUIDE_SCOPE.md` and `WORKFLOW.md` describe the intended next workflow: persist accepted reports in the shared database, expose latest spot status together with reservation/session occupancy, and have the driver map refresh while visible (initially polling about every 10 seconds and immediately on return to the tab). Polling is not instant push; WebSocket/SSE is optional. This work also requires resolving the scope conflict: the current `PLAN.md`, `README.md`, and `AGENTS.md` still exclude reservation/session endpoints, while the newer guide/workflow describe them.
 - The project folder was not a git repository during development, so there is no commit history. This file and `PLAN.md` are the record. Follow the README Git flow once it is pushed (branch `backend/...`, a PR, one reviewer).
 
 ## 8. Likely defence questions

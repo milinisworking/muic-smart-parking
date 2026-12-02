@@ -6,12 +6,26 @@ import FieldInput from '../components/FieldInput.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import UiCard from '../components/UiCard.vue'
 import UiTabs from '../components/UiTabs.vue'
-import type { ApiZone, OperatorReport } from '../api/types'
+import type { ApiZone } from '../api/types'
 import { apiErrorFrom } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import { useParkingStore } from '../stores/parking'
-import { spotNumbers, useSessionStore } from '../stores/session'
-import { formatOperatorVerdict } from '../services/operator'
+import { useSessionStore } from '../stores/session'
+import {
+  getPillarNumber,
+  getPillarNumberForSpotId,
+  getParkingBuildingType,
+  getPillarNumbersForPage,
+  getSpotNumberDigits,
+  formatSpotCode,
+  getSpotPageCount,
+  getSpotSections,
+  getSpots,
+  getSpotsOnPage,
+  isAvailableByZoneSnapshot,
+  SPOTS_PER_SIDE,
+  type ParkingSpot,
+} from '../services/spotLayout'
 
 const route = useRoute()
 const router = useRouter()
@@ -47,17 +61,22 @@ const reportFieldErrors = ref<Record<string, string>>({})
 const profileFieldErrors = ref<Record<string, string>>({})
 const confirmingSpot = ref(false)
 const submittingReport = ref(false)
-const floor = ref(store.selectedFloor)
+const floor = ref('L1')
+const spotPage = ref(0)
 const activeLogFilter = ref('All')
 const profileName = ref(authStore.currentUser?.name ?? '')
 const profileEmail = ref(authStore.currentUser?.email ?? '')
 const profilePlate = ref(authStore.currentUser?.licensePlate ?? '')
 const profileCar = ref(authStore.currentUser?.carModel ?? '')
 const operatorZoneId = ref('')
-const reportedAvailable = ref(4)
+const operatorSectionId = ref('')
+const operatorSpotNumber = ref('')
+const operatorSpotAvailable = ref(true)
 const observedAt = ref(new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16))
-const source = ref('manual')
 const currentTime = ref(Date.now())
+const paymentQrLoaded = ref(true)
+const paymentQrUrl = '/payment-qr.png'
+const individualSpotReportsUnsupported = import.meta.env.VITE_USE_MOCK === 'false'
 
 const EMPTY_ZONE: ApiZone = {
   id: '',
@@ -76,6 +95,18 @@ const routeZone = computed<ApiZone>(() => {
 })
 const hasRouteZone = computed(() => routeZone.value.id !== '')
 const operatorZone = computed<ApiZone>(() => store.zones.find((zone) => zone.id === operatorZoneId.value) ?? EMPTY_ZONE)
+const operatorZones = computed(() => store.zones.filter((zone) =>
+  getParkingBuildingType(zone.id, zone.name) !== null,
+))
+const operatorSections = computed(() => getSpotSections(
+  operatorZone.value.id,
+  operatorZone.value.name,
+  operatorZone.value.capacity,
+))
+const operatorSection = computed(() =>
+  operatorSections.value.find((section) => section.id === operatorSectionId.value) ?? operatorSections.value[0],
+)
+const operatorSpots = computed(() => operatorSection.value ? getSpots(operatorSection.value) : [])
 const sessionSeconds = computed(() => {
   const startedAt = sessionStore.session?.startedAt
   if (!startedAt) return 0
@@ -88,47 +119,45 @@ const formattedSession = computed(() => {
   return [hours, minutes, seconds].map((value) => String(value).padStart(2, '0')).join(':')
 })
 const paymentAmount = computed(() => Math.max(1, Math.ceil(sessionSeconds.value / 3600)) * 20)
-const paymentSecondsLeft = computed(() => {
-  if (!sessionStore.paymentCreatedAt) return 300
-  return Math.max(0, 300 - Math.floor((currentTime.value - sessionStore.paymentCreatedAt) / 1000))
-})
-const formattedCountdown = computed(() => {
-  const minutes = Math.floor(paymentSecondsLeft.value / 60)
-  const seconds = paymentSecondsLeft.value % 60
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-})
 const visibleEntries = computed(() => store.entries)
 const selectedZone = computed(() => store.selectedZone ?? EMPTY_ZONE)
+const spotSections = computed(() => getSpotSections(
+  selectedZone.value.id,
+  selectedZone.value.name,
+  selectedZone.value.capacity,
+))
+const activeSpotSection = computed(() =>
+  spotSections.value.find((section) => section.id === floor.value) ?? spotSections.value[0]!,
+)
+const spotPageCount = computed(() => getSpotPageCount(activeSpotSection.value))
+const spotNumberDigits = computed(() => getSpotNumberDigits(activeSpotSection.value.id))
+const spotsOnPage = computed(() => getSpotsOnPage(activeSpotSection.value, spotPage.value))
+const leftSpots = computed(() => spotsOnPage.value.slice(0, SPOTS_PER_SIDE))
+const rightSpots = computed(() => spotsOnPage.value.slice(SPOTS_PER_SIDE, SPOTS_PER_SIDE * 2))
+const pillarNumbers = computed(() => getPillarNumbersForPage(spotPage.value))
+const spotPageRange = computed(() => {
+  const start = spotPage.value * 10 + 1
+  const end = Math.min((spotPage.value + 1) * 10, activeSpotSection.value.spotCount)
+  return `${start}-${end}`
+})
 const sessionZone = computed<ApiZone>(() =>
   store.zones.find((zone) => zone.id === sessionStore.session?.zoneId) ?? selectedZone.value,
 )
-const sessionFloor = computed(() => sessionStore.session?.spotId.split('-')[0] ?? floor.value)
+const sessionFloor = computed(() => {
+  return sessionStore.session?.spotId.split('-')[0] ?? floor.value
+})
 const sessionSpot = computed(() => sessionStore.session?.spotId ?? '')
+const sessionPillar = computed(() => getPillarNumberForSpotId(sessionSpot.value))
+const sessionPillarDigits = computed(() => getSpotNumberDigits(sessionSpot.value.split('-')[0] ?? ''))
+const selectedSpotOnPage = computed(() => spotsOnPage.value.find((spot) => spot.id === store.selectedSpot))
+const selectedPillar = computed(() =>
+  selectedSpotOnPage.value ? getPillarNumber(selectedSpotOnPage.value.index) : null,
+)
 const showSimulationBadge = computed(() => {
   const sources = store.zones.map((zone) => zone.source.toLowerCase())
   if (routeZone.value.id) sources.push(routeZone.value.source.toLowerCase())
   if (operatorZone.value.id) sources.push(operatorZone.value.source.toLowerCase())
   return sources.some((sourceValue) => sourceValue === 'manual' || sourceValue === 'simulated')
-})
-const clientAvailabilityHint = computed(() => {
-  const value = Number(reportedAvailable.value)
-  if (!Number.isFinite(value)) return 'Enter a number'
-  if (value < 0) return 'Below zero — server will decide whether to reject'
-  if (operatorZone.value.id && value > operatorZone.value.capacity) return 'Above capacity — server will decide whether to reject'
-  return ''
-})
-const qrCells = Array.from({ length: 169 }, (_, index) => {
-  const x = index % 13
-  const y = Math.floor(index / 13)
-  const inFinder = (left: number, top: number) => x >= left && x < left + 4 && y >= top && y < top + 4
-  const finderDark = (left: number, top: number) => {
-    if (!inFinder(left, top)) return null
-    const dx = x - left
-    const dy = y - top
-    return dx === 0 || dy === 0 || dx === 3 || dy === 3 || (dx === 1 && dy === 1) || (dx === 2 && dy === 1) || (dx === 1 && dy === 2) || (dx === 2 && dy === 2)
-  }
-  const finder = finderDark(0, 0) ?? finderDark(9, 0) ?? finderDark(0, 9)
-  return finder ?? ((x * 7 + y * 11 + x * y) % 4 !== 0)
 })
 const reservationScreensEnabled = import.meta.env.VITE_FEATURE_RESERVATION === 'true'
   && import.meta.env.VITE_USE_MOCK === 'true'
@@ -152,13 +181,15 @@ async function pollCurrentScreen(): Promise<void> {
   if (isZones.value) succeeded = await store.loadZones()
   else if (isZoneDetail.value && typeof route.params.id === 'string') succeeded = await store.loadZone(route.params.id)
   else if (isOperatorLog.value) {
-    const [zonesSucceeded, reportsSucceeded] = await Promise.all([
+    const [zonesSucceeded, reportsSucceeded, spotReportsSucceeded] = await Promise.all([
       store.loadZones(),
       store.loadReports(),
+      individualSpotReportsUnsupported ? Promise.resolve(true) : store.loadSpotReports(),
     ])
-    succeeded = zonesSucceeded && reportsSucceeded
+    succeeded = zonesSucceeded && reportsSucceeded && spotReportsSucceeded
   }
   else if (isOperatorUpdate.value) succeeded = await store.loadZones()
+  else if (isSpots.value && !individualSpotReportsUnsupported) succeeded = await store.loadSpotReports()
   pollingDelay = succeeded ? 10_000 : Math.min(pollingDelay * 2, 60_000)
   clearPoll()
   if (!isUnmounted && !isDocumentHidden()) {
@@ -229,7 +260,8 @@ async function confirmSpot() {
   if (!store.selectedSpot || confirmingSpot.value) return
   confirmingSpot.value = true
   sessionStore.refreshFromStorage()
-  if (!store.selectedZone || sessionStore.isOccupied(store.selectedZoneId, store.selectedSpot, selectedZone.value.available)) {
+  const selectedSpot = spotsOnPage.value.find((spot) => spot.id === store.selectedSpot)
+  if (!store.selectedZone || !selectedSpot || !isSpotAvailable(selectedSpot)) {
     store.selectedSpot = ''
     store.showToast('Spot no longer available')
     confirmingSpot.value = false
@@ -249,12 +281,6 @@ async function stopSession() {
   if (!window.confirm('Stop this parking session and continue to payment?')) return
   sessionStore.stop()
   await router.replace('/payment')
-}
-
-async function newQr() {
-  sessionStore.regeneratePayment()
-  currentTime.value = Date.now()
-  store.showToast('A new payment QR is ready')
 }
 
 async function paymentSuccess() {
@@ -299,9 +325,13 @@ async function logout() {
 
 async function operatorSubmit() {
   reportFieldErrors.value = {}
-  const value = Number(reportedAvailable.value)
-  if (!Number.isInteger(value) || !operatorZoneId.value || !observedAt.value) {
-    store.showToast('Enter a whole-number availability and observation time')
+  const spotNumber = Number(operatorSpotNumber.value)
+  if (!operatorZoneId.value || !operatorSection.value || !Number.isInteger(spotNumber) || !observedAt.value) {
+    store.showToast('Select a building, zone, parking spot, and observation time')
+    return
+  }
+  if (individualSpotReportsUnsupported) {
+    store.showToast('Individual spot reports require the mock frontend; the current API only supports zone totals.')
     return
   }
   const observedDate = new Date(observedAt.value)
@@ -311,17 +341,19 @@ async function operatorSubmit() {
   }
   try {
     submittingReport.value = true
-    const report: OperatorReport = await store.submitReport({
+    const report = await store.submitSpotReport({
       zoneId: operatorZoneId.value,
-      available: value,
+      sectionId: operatorSection.value.id,
+      spotNumber,
+      available: operatorSpotAvailable.value,
       observedAt: observedDate.toISOString(),
-      source: source.value,
     })
-    store.showToast(formatOperatorVerdict(report))
+    store.showToast(`Saved ${formatSpotCode(operatorSection.value.id, report.spotNumber)} as ${report.available ? 'Available' : 'Occupied'}`)
     await router.push('/operator/log')
   } catch (error: unknown) {
     const apiError = apiErrorFrom(error)
     if (apiError.status === 403) store.showToast('No access')
+    else if (apiError.code === 'FEATURE_UNSUPPORTED') store.showToast(apiError.message)
     else if (apiError.status >= 500) store.showToast('Server is temporarily unavailable. Please try again.')
     else {
       reportFieldErrors.value = apiError.fields ?? {}
@@ -337,20 +369,35 @@ function reportTime(value: string): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
 }
 
+function selectSpot(spot: ParkingSpot) {
+  sessionStore.refreshFromStorage()
+  if (isSpotAvailable(spot) && store.selectedZone) store.selectedSpot = spot.id
+}
+
+function isSpotAvailable(spot: ParkingSpot): boolean {
+  const sectionId = spot.id.split('-')[0] ?? ''
+  const latestReport = store.spotEntries.find((entry) =>
+    entry.zoneId === selectedZone.value.id
+    && entry.sectionId === sectionId
+    && entry.spotNumber === spot.index + 1,
+  )
+  const available = latestReport?.available
+    ?? isAvailableByZoneSnapshot(activeSpotSection.value, spot, selectedZone.value.available)
+  return available && !sessionStore.isOccupied(selectedZone.value.id, spot.id)
+}
+
 function changeFloor(value: string) {
   floor.value = value
+  spotPage.value = 0
   store.selectedFloor = value
   store.selectedSpot = ''
 }
 
-function spotLabel(number: number) {
-  return `${floor.value}-${String(number).padStart(2, '0')}`
-}
-
-function selectSpot(number: number) {
-  sessionStore.refreshFromStorage()
-  const spotId = spotLabel(number)
-  if (store.selectedZone && !sessionStore.isOccupied(store.selectedZoneId, spotId, selectedZone.value.available)) store.selectedSpot = spotId
+function changeSpotPage(direction: -1 | 1) {
+  const nextPage = spotPage.value + direction
+  if (nextPage < 0 || nextPage >= spotPageCount.value) return
+  spotPage.value = nextPage
+  store.selectedSpot = ''
 }
 
 onMounted(() => {
@@ -362,7 +409,7 @@ watch(
   () => route.path,
   () => {
     clearPoll()
-    if (isZones.value || isZoneDetail.value || isOperatorLog.value || isOperatorUpdate.value) {
+    if (isZones.value || isZoneDetail.value || isSpots.value || isOperatorLog.value || isOperatorUpdate.value) {
       pollingDelay = 10_000
       void pollCurrentScreen()
     }
@@ -378,12 +425,24 @@ watch(
 watch(
   () => store.zones,
   (zones) => {
-    if (!operatorZoneId.value && zones.length > 0) {
-      operatorZoneId.value = zones.find((zone) => zone.name.toLowerCase().includes('park 2'))?.id ?? zones[0]!.id
+    const supportedZones = zones.filter((zone) => getParkingBuildingType(zone.id, zone.name) !== null)
+    if ((!operatorZoneId.value || !supportedZones.some((zone) => zone.id === operatorZoneId.value)) && supportedZones.length > 0) {
+      operatorZoneId.value = supportedZones[0]!.id
     }
   },
   { immediate: true },
 )
+
+watch(operatorZoneId, (zoneId) => {
+  const zone = operatorZones.value.find((candidate) => candidate.id === zoneId)
+  const sections = zone ? getSpotSections(zone.id, zone.name, zone.capacity) : []
+  operatorSectionId.value = sections[0]?.id ?? ''
+  operatorSpotNumber.value = ''
+})
+
+watch(operatorSectionId, () => {
+  operatorSpotNumber.value = ''
+})
 
 watch(activeLogFilter, async (filter) => {
   store.reportsStatusFilter = filter === 'All' ? '' : filter.toLowerCase()
@@ -509,25 +568,64 @@ onBeforeUnmount(() => {
 
     <section v-else-if="isSpots" class="screen-content">
       <div class="mb-4 flex items-start justify-between"><div><h1 class="page-title">Select a Spot</h1><p class="page-subtitle">{{ selectedZone.name }}</p></div><button class="text-link text-lg" aria-label="Back to zones" @click="router.push('/zones')">‹</button></div>
-      <UiTabs v-model="floor" :items="['P1', 'P2', 'P3']" @update:model-value="changeFloor" />
-      <div class="floor-info"><span>{{ selectedZone.available }} spots available</span><span>{{ floor }} · Entrance ↑</span></div>
+      <div class="spot-section-tabs" role="tablist" :aria-label="selectedZone.name + ' parking areas'">
+        <button
+          v-for="section in spotSections"
+          :key="section.id"
+          type="button"
+          role="tab"
+          :aria-selected="floor === section.id"
+          :class="{ active: floor === section.id }"
+          @click="changeFloor(section.id)"
+        >
+          {{ section.label }}
+        </button>
+      </div>
+      <div class="floor-info">
+        <span>{{ selectedZone.available }} spots available in zone</span>
+        <span>{{ activeSpotSection.label }} · Entrance ↑</span>
+      </div>
+      <div class="spot-page-controls">
+        <button type="button" aria-label="Previous group of parking spots" :disabled="spotPage === 0" @click="changeSpotPage(-1)">‹</button>
+        <span>Spots {{ spotPageRange }} of {{ activeSpotSection.spotCount }} · Group {{ spotPage + 1 }}/{{ spotPageCount }}</span>
+        <button type="button" aria-label="Next group of parking spots" :disabled="spotPage + 1 >= spotPageCount" @click="changeSpotPage(1)">›</button>
+      </div>
       <div class="legend"><span><i />Occupied</span><span><i class="legend-open" />Available</span><span><i class="legend-selected" />Selected</span></div>
       <div class="parking-map">
         <div class="spot-column">
-          <button v-for="number in spotNumbers.filter((value) => value % 2 === 1)" :key="number" class="parking-spot" :class="{ occupied: sessionStore.isOccupied(store.selectedZoneId, spotLabel(number), selectedZone.available), selected: store.selectedSpot === spotLabel(number), available: !sessionStore.isOccupied(store.selectedZoneId, spotLabel(number), selectedZone.available) && store.selectedSpot !== spotLabel(number) }" :disabled="sessionStore.isOccupied(store.selectedZoneId, spotLabel(number), selectedZone.available)" @click="selectSpot(number)">
-            {{ store.selectedSpot === spotLabel(number) ? spotLabel(number) : sessionStore.isOccupied(store.selectedZoneId, spotLabel(number), selectedZone.available) ? 'Occupied' : spotLabel(number) }}
+          <button
+            v-for="spot in leftSpots"
+            :key="spot.id"
+            class="parking-spot"
+            :class="{ occupied: !isSpotAvailable(spot), selected: store.selectedSpot === spot.id, available: isSpotAvailable(spot) && store.selectedSpot !== spot.id }"
+            :disabled="!isSpotAvailable(spot)"
+            @click="selectSpot(spot)"
+          >
+            <strong>{{ store.selectedSpot === spot.id ? 'Selected' : isSpotAvailable(spot) ? spot.label : 'Occupied' }}</strong>
           </button>
         </div>
-        <div class="lane">↑</div>
+        <div class="lane"><span aria-hidden="true">↑</span><small>Entrance</small></div>
         <div class="spot-column">
-          <button v-for="number in spotNumbers.filter((value) => value % 2 === 0)" :key="number" class="parking-spot" :class="{ occupied: sessionStore.isOccupied(store.selectedZoneId, spotLabel(number), selectedZone.available), selected: store.selectedSpot === spotLabel(number), available: !sessionStore.isOccupied(store.selectedZoneId, spotLabel(number), selectedZone.available) && store.selectedSpot !== spotLabel(number) }" :disabled="sessionStore.isOccupied(store.selectedZoneId, spotLabel(number), selectedZone.available)" @click="selectSpot(number)">
-            {{ store.selectedSpot === spotLabel(number) ? spotLabel(number) : sessionStore.isOccupied(store.selectedZoneId, spotLabel(number), selectedZone.available) ? 'Occupied' : spotLabel(number) }}
+          <button
+            v-for="spot in rightSpots"
+            :key="spot.id"
+            class="parking-spot"
+            :class="{ occupied: !isSpotAvailable(spot), selected: store.selectedSpot === spot.id, available: isSpotAvailable(spot) && store.selectedSpot !== spot.id }"
+            :disabled="!isSpotAvailable(spot)"
+            @click="selectSpot(spot)"
+          >
+            <strong>{{ store.selectedSpot === spot.id ? 'Selected' : isSpotAvailable(spot) ? spot.label : 'Occupied' }}</strong>
           </button>
         </div>
       </div>
-      <div class="mt-2 flex justify-between text-[9px] text-slate-400"><span>Pillar 23</span><span>Entrance</span><span>Pillar 24</span></div>
+      <div class="pillar-labels" aria-label="Parking pillar numbers">
+        <span>Pillar {{ String(pillarNumbers.left).padStart(spotNumberDigits, '0') }}</span>
+        <span></span>
+        <span>Pillar {{ String(pillarNumbers.right).padStart(spotNumberDigits, '0') }}</span>
+      </div>
+      <p class="spot-layout-note">Layout is a demo. Exact available spaces are not reported individually by the zone data.</p>
       <div class="summary-strip">
-        <div><strong>{{ store.selectedSpot || 'Choose a spot' }}</strong><small>Floor {{ floor }} · Pillar 23</small></div>
+        <div><strong>{{ store.selectedSpot || 'Choose a spot' }}</strong><small>{{ activeSpotSection.label }}<template v-if="selectedPillar"> · Pillar {{ String(selectedPillar).padStart(spotNumberDigits, '0') }}</template></small></div>
         <div class="text-right"><span class="font-semibold">{{ new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }}</span><small>{{ new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) }}</small></div>
       </div>
       <div class="bottom-action"><BaseButton :disabled="!store.selectedSpot || confirmingSpot" @click="confirmSpot">{{ confirmingSpot ? 'Starting session…' : 'Confirm Parking Spot' }}</BaseButton></div>
@@ -544,7 +642,7 @@ onBeforeUnmount(() => {
       <div class="progress-track"><svg viewBox="0 0 100 100" fill="none" aria-hidden="true"><path d="M22 56c0-15 12-27 28-27s28 12 28 27" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M43 52h14v22H43zM40 56h20v11H40z" fill="currentColor" opacity=".8"/><circle cx="45" cy="75" r="3" fill="currentColor"/><circle cx="55" cy="75" r="3" fill="currentColor"/></svg></div>
       <div class="timer">{{ formattedSession }}</div>
       <div class="summary-strip mt-5">
-        <div><strong>{{ sessionSpot }}</strong><small>Floor {{ sessionFloor }} · Pillar 23</small></div>
+        <div><strong>{{ sessionSpot }}</strong><small>{{ sessionFloor }} · Pillar {{ String(sessionPillar ?? 1).padStart(sessionPillarDigits, '0') }}</small></div>
         <div class="text-right"><span class="font-semibold">STARTED</span><small>{{ sessionStore.session ? new Date(sessionStore.session.startedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '--:--' }}</small></div>
       </div>
       <div class="bottom-action"><BaseButton @click="stopSession">Stop</BaseButton></div>
@@ -552,24 +650,30 @@ onBeforeUnmount(() => {
 
     <section v-else-if="isPayment" class="screen-content">
       <div class="text-center"><h1 class="page-title">Payment</h1><p class="page-subtitle">{{ sessionZone.name }}</p></div>
-      <div class="payment-total mt-5"><div><strong>{{ sessionSpot }}</strong><small class="block text-[10px] text-slate-400">Floor {{ sessionFloor }} · Pillar 23</small></div><div class="text-right"><small class="block text-[10px] text-slate-400">Parking fee</small><strong>฿{{ paymentAmount }}</strong></div></div>
+      <div class="payment-total mt-5"><div><strong>{{ sessionSpot }}</strong><small class="block text-[10px] text-slate-400">{{ sessionFloor }} · Pillar {{ String(sessionPillar ?? 1).padStart(sessionPillarDigits, '0') }}</small></div><div class="text-right"><small class="block text-[10px] text-slate-400">Parking fee</small><strong>฿{{ paymentAmount }}</strong></div></div>
       <UiCard class="mt-4 !bg-slate-50 text-center">
         <p class="m-0 text-xs font-semibold">Scan to pay with any banking app</p>
-        <div class="qr-wrap">
-          <div class="payment-qr" role="img" aria-label="Mock payment QR code">
-            <span v-for="(dark, index) in qrCells" :key="index" class="qr-cell" :class="{ dark }" />
+        <div class="payment-qr-frame">
+          <img
+            v-if="paymentQrLoaded"
+            class="payment-qr-image"
+            :src="paymentQrUrl"
+            alt="Payment QR code"
+            @error="paymentQrLoaded = false"
+          />
+          <div v-else class="payment-qr-placeholder" role="img" aria-label="Payment QR image not added">
+            <strong>Payment QR image</strong>
+            <span>Add your QR image at</span>
+            <code>frontend/public/payment-qr.png</code>
           </div>
-          <span class="qr-center">P</span>
         </div>
         <p class="m-0 text-xs font-semibold">Mahidol University</p>
       </UiCard>
-      <p v-if="paymentSecondsLeft > 0" class="countdown">QR expires in <strong>{{ formattedCountdown }}</strong></p>
-      <p v-else class="countdown font-semibold text-red-600">QR expired</p>
-      <div class="text-center text-[10px] text-slate-400">SIMULATION · Payment is not real</div>
+      <p class="countdown">After transferring, confirm below. This demo does not verify whether money was received.</p>
+      <div class="text-center text-[10px] text-slate-400">DEMO · Payment is confirmed manually</div>
       <div class="bottom-action grid gap-2">
         <BaseButton variant="secondary" @click="store.showToast('QR saved to Photos (simulation)')">Save QR to Photos</BaseButton>
-        <BaseButton v-if="paymentSecondsLeft > 0" @click="paymentSuccess">Simulate payment success</BaseButton>
-        <BaseButton v-else @click="newQr">Generate new QR</BaseButton>
+        <BaseButton @click="paymentSuccess">Confirm payment</BaseButton>
       </div>
     </section>
 
@@ -607,34 +711,48 @@ onBeforeUnmount(() => {
         <p class="text-sm text-red-600">{{ store.zonesError }}</p>
         <BaseButton variant="secondary" @click="store.loadZones()">Retry</BaseButton>
       </div>
-      <div v-else-if="store.zonesLoaded && store.zones.length === 0" class="ui-card text-center text-sm text-slate-500">No zones are available for reporting.</div>
+      <div v-else-if="store.zonesLoaded && operatorZones.length === 0" class="ui-card text-center text-sm text-slate-500">No supported parking buildings are available for reporting.</div>
       <template v-else-if="operatorZone.id">
-        <label class="field-label" for="operator-zone">Parking zone</label>
-        <select id="operator-zone" v-model="operatorZoneId" class="select-input">
-          <option v-for="zone in store.zones" :key="zone.id" :value="zone.id">{{ zone.name }}</option>
+        <label class="field-label" for="operator-building">Parking building</label>
+        <select id="operator-building" v-model="operatorZoneId" class="select-input">
+          <option v-for="zone in operatorZones" :key="zone.id" :value="zone.id">
+            {{ getParkingBuildingType(zone.id, zone.name) === 'physics' ? 'Physics' : 'Adithayathon' }}
+          </option>
         </select>
         <p v-if="reportFieldErrors.zoneId" class="text-right text-xs text-red-600">{{ reportFieldErrors.zoneId }}</p>
-        <div class="mt-3 flex justify-between rounded-xl bg-violet-50 px-4 py-4"><strong class="text-parkly">{{ operatorZone.name }}</strong><span class="text-xs text-slate-500">Capacity <b>{{ operatorZone.capacity }}</b></span></div>
+        <label class="field-label" for="operator-section">Zone</label>
+        <select id="operator-section" v-model="operatorSectionId" class="select-input" :disabled="!operatorSections.length">
+          <option v-for="section in operatorSections" :key="section.id" :value="section.id">{{ section.label }}</option>
+        </select>
+        <label class="field-label" for="operator-spot">Parking spot number</label>
+        <select id="operator-spot" v-model="operatorSpotNumber" class="select-input" :disabled="!operatorSection">
+          <option value="" disabled>Select a parking spot</option>
+          <option v-for="spot in operatorSpots" :key="spot.id" :value="String(spot.index + 1)">
+            {{ spot.index + 1 }}
+          </option>
+        </select>
+        <p v-if="reportFieldErrors.spotNumber" class="text-right text-xs text-red-600">{{ reportFieldErrors.spotNumber }}</p>
         <UiCard class="operator-panel mt-3">
-          <div class="operator-row">
-            <label class="field-label" for="reported-available">Reported available</label>
-            <div class="stepper">
-              <button type="button" aria-label="Decrease reported availability" @click="reportedAvailable -= 1">−</button>
-              <input id="reported-available" v-model.number="reportedAvailable" type="number" step="1" :aria-label="`Reported available, capacity ${operatorZone.capacity}`" />
-              <button type="button" aria-label="Increase reported availability" @click="reportedAvailable += 1">+</button>
-            </div>
-            <p v-if="reportFieldErrors.available" class="text-right text-xs text-red-600">{{ reportFieldErrors.available }}</p>
+          <div class="operator-status-choice">
+            <label class="field-label">Parking spot status</label>
+            <label class="operator-status-option">
+              <input v-model="operatorSpotAvailable" type="radio" :value="true" name="operator-spot-status" />
+              Available
+            </label>
+            <label class="operator-status-option">
+              <input v-model="operatorSpotAvailable" type="radio" :value="false" name="operator-spot-status" />
+              Occupied
+            </label>
           </div>
-          <p class="-mt-2 text-right text-[10px] text-slate-400">Capacity: {{ operatorZone.capacity }}</p>
-          <p v-if="clientAvailabilityHint" class="text-right text-[10px] text-amber-700">{{ clientAvailabilityHint }}</p>
           <div class="operator-row"><label class="field-label" for="observed-time">Observation time</label><input id="observed-time" v-model="observedAt" class="field-input !w-[170px] !min-h-[38px] !bg-white !text-right" type="datetime-local" /></div>
           <p v-if="reportFieldErrors.observedAt" class="text-right text-xs text-red-600">{{ reportFieldErrors.observedAt }}</p>
-          <div class="operator-row mb-0"><label class="field-label" for="source">Source</label><select id="source" v-model="source" class="select-input !w-[170px] !min-h-[38px] !bg-white"><option value="manual">Manual</option><option value="simulated">Simulated</option></select></div>
-          <p v-if="reportFieldErrors.source" class="text-right text-xs text-red-600">{{ reportFieldErrors.source }}</p>
         </UiCard>
-        <p v-if="['manual', 'simulated'].includes(source)" class="disclaimer">This report source is {{ source }}; it does not represent live sensor data.</p>
+        <p v-if="individualSpotReportsUnsupported" class="operator-api-note" role="note">
+          The connected API only accepts zone-wide availability counts. Individual spot reports are currently demo-only.
+        </p>
+        <p v-else class="disclaimer">This is a manual demo report, not live sensor data.</p>
         <div class="operator-actions">
-          <BaseButton :disabled="submittingReport || !observedAt" @click="operatorSubmit">{{ submittingReport ? 'Submitting…' : 'Submit report' }}</BaseButton>
+          <BaseButton :disabled="submittingReport || !observedAt || !operatorSpotNumber || individualSpotReportsUnsupported" @click="operatorSubmit">{{ submittingReport ? 'Submitting…' : 'Submit spot report' }}</BaseButton>
           <RouterLink to="/operator/log" class="text-center text-xs text-slate-400 no-underline">View report log</RouterLink>
           <button class="text-link py-2 text-xs" @click="logout">Log out</button>
         </div>
@@ -643,7 +761,7 @@ onBeforeUnmount(() => {
     </section>
 
     <section v-else-if="isOperatorLog" class="screen-content">
-      <div class="mb-5 flex items-start justify-between"><div><h1 class="page-title">Report log</h1><p class="page-subtitle">Operator · Reports from the server</p></div><RouterLink to="/operator/update" class="icon-link" aria-label="Add availability update">＋</RouterLink></div>
+      <div class="mb-5 flex items-start justify-between"><div><h1 class="page-title">Report log</h1><p class="page-subtitle">Operator · Availability reports</p></div><RouterLink to="/operator/update" class="icon-link" aria-label="Add availability update">＋</RouterLink></div>
       <UiTabs v-model="activeLogFilter" :items="['All', 'Accepted', 'Rejected']" />
       <label class="field-label" for="report-zone-filter">Zone filter</label>
       <select id="report-zone-filter" v-model="store.reportsZoneFilter" class="select-input" @change="store.reportsPage = 1; store.loadReports()">
@@ -657,8 +775,15 @@ onBeforeUnmount(() => {
         <p class="text-sm text-red-600">{{ store.reportsError }}</p>
         <BaseButton variant="secondary" @click="store.loadReports()">Retry</BaseButton>
       </div>
-      <div v-else-if="store.entries.length === 0" class="ui-card mt-3 text-center text-sm text-slate-500">No reports match these filters.</div>
+      <div v-else-if="store.entries.length === 0 && store.spotEntries.length === 0" class="ui-card mt-3 text-center text-sm text-slate-500">No reports match these filters.</div>
       <div v-else class="mt-3">
+        <div v-for="entry in store.spotEntries" :key="entry.id" class="log-row">
+          <div class="log-copy">
+            <strong>{{ reportTime(entry.createdAt) }} · {{ formatSpotCode(entry.sectionId, entry.spotNumber) }}</strong>
+            <small>{{ store.zones.find((zone) => zone.id === entry.zoneId)?.name ?? 'Parking building' }} · Reported {{ entry.available ? 'Available' : 'Occupied' }}</small>
+          </div>
+          <span class="result-chip" :class="entry.available ? 'result-accepted' : 'result-rejected'">{{ entry.available ? 'Available' : 'Occupied' }}</span>
+        </div>
         <div v-for="entry in visibleEntries" :key="entry.id" class="log-row">
           <div class="log-copy"><strong>{{ reportTime(entry.createdAt) }} · {{ entry.value }}</strong><small>{{ entry.reasonCode }} — {{ entry.reason }}<span v-if="store.zones.find((zone) => zone.id === entry.zoneId)"> · {{ store.zones.find((zone) => zone.id === entry.zoneId)?.name }}</span></small></div>
           <span class="result-chip" :class="entry.verdict === 'Accepted' ? 'result-accepted' : 'result-rejected'">{{ entry.verdict }}</span>
