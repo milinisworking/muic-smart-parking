@@ -28,6 +28,87 @@ muic-smart-parking/
 └── .env.example       Copy to .env for local settings (never commit .env)
 ```
 
+## Workflow plan and file ownership
+
+The application is intended to work as:
+
+```text
+Browser (frontend) ⇄ Backend API ⇄ PostgreSQL (database)
+```
+
+The frontend must not connect directly to PostgreSQL. The backend receives
+requests from the browser, checks the user and business rules, reads or writes
+the database, then returns a response for the page to display.
+
+### Main user flows
+
+```text
+Driver:   Sign up / log in → view parking zones → view zone details
+Operator: Log in → submit an availability report → view report history
+```
+
+Reservation, parking-session, and payment flows are out of scope until matching
+backend endpoints are designed and implemented.
+
+### Backend file plan
+
+The backend is not implemented yet. This is the proposed folder and file
+structure:
+
+```text
+backend/
+├── package.json
+├── tsconfig.json
+├── .env.example
+├── README.md
+├── src/
+│   ├── app.ts
+│   ├── server.ts
+│   ├── config/
+│   │   └── env.ts
+│   ├── db/
+│   │   └── pool.ts
+│   ├── middleware/
+│   │   ├── authenticate.ts
+│   │   ├── authorize.ts
+│   │   └── errorHandler.ts
+│   ├── routes/
+│   │   ├── auth/
+│   │   │   ├── auth.routes.ts
+│   │   │   ├── auth.controller.ts
+│   │   │   └── auth.service.ts
+│   │   ├── zones/
+│   │   │   ├── zones.routes.ts
+│   │   │   ├── zones.controller.ts
+│   │   │   └── zones.service.ts
+│   │   └── operatorReports/
+│   │       ├── reports.routes.ts
+│   │       ├── reports.controller.ts
+│   │       └── reports.service.ts
+│   ├── repositories/
+│   │   ├── auth.repository.ts
+│   │   ├── zones.repository.ts
+│   │   └── reports.repository.ts
+│   └── schemas/
+│       ├── auth.schema.ts
+│       ├── zones.schema.ts
+│       └── reports.schema.ts
+└── tests/
+    ├── auth.test.ts
+    ├── zones.test.ts
+    └── reports.test.ts
+```
+
+`app.ts` connects the route groups. `server.ts` starts the API. The `routes/`
+files define API endpoints, `services/` contain application rules,
+`repositories/` read and write PostgreSQL data, `schemas/` validate incoming
+data, and `middleware/` handles login, permissions, and errors.
+
+The frontend already has a provisional API contract in
+`frontend/CONTRACT.md`. Confirm its endpoints and response shapes with the
+backend owner before integration. The `backend/` directory currently has no
+working API implementation, so the real end-to-end flows are not available yet.
+
 ## Getting started
 
 ### Run the frontend

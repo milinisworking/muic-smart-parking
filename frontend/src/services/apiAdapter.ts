@@ -17,7 +17,7 @@ import {
   type ZonePayload,
 } from '../api/types'
 
-const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true'
+const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false'
 const API_ASSUMPTIONS = {
   login: '/auth/login',
   logout: '/auth/logout',

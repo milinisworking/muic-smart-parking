@@ -7,6 +7,7 @@ import type {
   OperatorReportInput,
   OperatorReportResult,
   SignupInput,
+  UserRole,
   ZoneListResult,
 } from '../api/types'
 import { initialOperatorEntries, initialZones } from './data'
@@ -16,6 +17,8 @@ const MOCK_USERS_KEY = 'parkly-mock-users'
 const MOCK_REPORTS_KEY = 'parkly-mock-reports'
 const MOCK_ZONES_KEY = 'parkly-mock-zones'
 const MOCK_PROFILES_KEY = 'parkly-mock-profiles'
+const MOCK_OPERATOR_EMAIL = 'operator1@gmail.com'
+const MOCK_OPERATOR_PASSWORD = '123456789'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -81,16 +84,23 @@ function loadReports(): OperatorReport[] {
 function currentUser(): ApiUser | null {
   const email = sessionStorage.getItem(MOCK_AUTH_KEY)
   if (!email) return null
+  if (email === MOCK_OPERATOR_EMAIL) {
+    return applyProfile({
+      id: `mock-${MOCK_OPERATOR_EMAIL}`,
+      email: MOCK_OPERATOR_EMAIL,
+      name: 'Operator 1',
+      role: 'operator',
+    })
+  }
   const user = loadUsers().find((candidate) => candidate.email === email)
-  if (user) return applyProfile(user)
-
-  const role = email.split('@')[0]?.toLowerCase().includes('operator') ? 'operator' : 'driver'
+  if (user) return applyProfile({ ...user, role: 'driver' })
   return applyProfile({
     id: `mock-${email.toLowerCase()}`,
     email,
-    name: role === 'operator' ? 'Mock Operator' : 'Mock Driver',
-    role,
-    ...(role === 'driver' ? { licensePlate: '', carModel: '' } : {}),
+    name: 'Mock Driver',
+    role: 'driver',
+    licensePlate: '',
+    carModel: '',
   })
 }
 
@@ -118,33 +128,43 @@ function tokenResult(user: ApiUser): AuthResult {
   return { user }
 }
 
+export function getMockLoginRole(email: string, password: string): UserRole | null {
+  const normalizedEmail = email.trim().toLowerCase()
+  if (!password) return null
+  if (normalizedEmail === MOCK_OPERATOR_EMAIL) {
+    return password === MOCK_OPERATOR_PASSWORD ? 'operator' : null
+  }
+  return 'driver'
+}
+
 export async function mockLogin(email: string, password: string): Promise<AuthResult> {
-  if (!password) {
+  const normalizedEmail = email.trim().toLowerCase()
+  const role = getMockLoginRole(normalizedEmail, password)
+  if (!role) {
     throw new ApiError({
-      code: 'VALIDATION_ERROR',
-      message: 'Password is required',
-      status: 422,
-      fields: { password: 'Password is required' },
+      code: 'INVALID_CREDENTIALS',
+      message: 'Incorrect email or password',
+      status: 401,
     })
   }
-  const normalizedEmail = email.trim().toLowerCase()
-  const savedUser = loadUsers().find((user) => user.email === normalizedEmail)
-  const role = normalizedEmail.split('@')[0]?.includes('operator') ? 'operator' : 'driver'
-  const user = savedUser
-    ? savedUser
+  const savedUser = role === 'driver'
+    ? loadUsers().find((user) => user.email === normalizedEmail)
+    : undefined
+  const user: ApiUser = savedUser
+    ? { ...savedUser, role: 'driver' }
     : {
         id: `mock-${normalizedEmail}`,
         email: normalizedEmail,
-        name: role === 'operator' ? 'Mock Operator' : 'Mock Driver',
+        name: role === 'operator' ? 'Operator 1' : 'Mock Driver',
         role,
         ...(role === 'driver' ? { licensePlate: '', carModel: '' } : {}),
-      } satisfies ApiUser
-  return tokenResult(user)
+      }
+  return tokenResult(applyProfile(user))
 }
 
 export async function mockSignup(input: SignupInput): Promise<AuthResult> {
   const email = input.email.trim().toLowerCase()
-  if (loadUsers().some((user) => user.email === email)) {
+  if (email === MOCK_OPERATOR_EMAIL || loadUsers().some((user) => user.email === email)) {
     throw new ApiError({
       code: 'EMAIL_TAKEN',
       message: 'This email is not available',
