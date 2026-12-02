@@ -15,11 +15,10 @@ Open [http://localhost:3000](http://localhost:3000). The app is designed as a
 
 ## API configuration
 
-Copy `.env.example` to `.env`. By default, mock mode is enabled because this
-repository does not include a running backend. To connect a backend, set
-`VITE_API_BASE_URL` and `VITE_USE_MOCK=false`. The backend must implement the
-provisional contract in [CONTRACT.md](./CONTRACT.md); no API specification or
-backend implementation is currently included in this repo.
+Copy `.env.example` to `.env`. Mock mode is enabled by default. To use the
+backend in `../backend` (see its README), set `VITE_USE_MOCK=false` and
+`VITE_API_BASE_URL=http://localhost:8000/api`. The backend implements the
+contract in [CONTRACT.md](./CONTRACT.md).
 
 ```bash
 cp .env.example .env
@@ -53,10 +52,11 @@ Reservation/session/payment routes remain unavailable unless explicitly
 enabled in mock mode; they are not part of the confirmed backend API contract.
 Do not enable the feature for a real deployment until backend endpoints exist.
 
-## API docs and backend blockers
+## API docs and backend
 
-The backend directory currently contains no API implementation or OpenAPI
-document. Endpoint paths and payloads are therefore provisional and isolated in
-`src/services/apiAdapter.ts`. Review [OPEN_QUESTIONS.md](./OPEN_QUESTIONS.md)
-and [CONTRACT.md](./CONTRACT.md) with the backend owner before connecting a
-staging or production service.
+The backend lives in `../backend` (no OpenAPI document yet; endpoints are
+listed in its README). Endpoint paths and payloads are isolated in
+`src/services/apiAdapter.ts`. Remaining questions are in
+[OPEN_QUESTIONS.md](./OPEN_QUESTIONS.md). In real mode the mock demo operator
+login does not exist; use `npm run seed:demo` in the backend and a seeded
+account such as `somchai.boo@muic-parking.mock` / `demo-pass-123`, or sign up.

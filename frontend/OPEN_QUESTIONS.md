@@ -1,9 +1,15 @@
 # Backend contract questions
 
-No OpenAPI file, API markdown, or backend implementation is present in this
-repository (`backend/` contains only `.gitkeep`). The frontend API adapter uses
-the provisional REST contract documented in `CONTRACT.md` until the backend
-owner confirms these questions:
+The backend in `../backend` now implements the REST contract in `CONTRACT.md`
+(answers to questions 1–4, 6, 8, 10 are as implemented there). Questions still
+needing a team decision:
+
+- Q5 spot inventory / reservation / session / payment endpoints (still out of scope).
+- Q7 `PATCH /auth/me` is implemented for name, licensePlate, carModel; confirm that's the intended permission set.
+- Q9 the source dropdown (Manual/Simulated) is ignored by the backend, which always stores operator reports as manual — decide whether to hide the dropdown or support simulated reports.
+- Operator history scope: own reports plus assigned zones (admins all) — confirm.
+
+Original question list (kept for reference):
 
 1. What are the canonical API base path, endpoint paths, and HTTP methods for
    login, logout, signup, current user, zone list/detail, operator report

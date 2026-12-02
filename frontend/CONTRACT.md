@@ -1,10 +1,16 @@
 # Provisional frontend API contract
 
-> **Not backend-verified.** No OpenAPI specification or backend implementation
-> is present in this repository. These shapes document what the current
-> frontend adapter expects; confirm them with the backend owner before staging
-> integration. Endpoint paths and response-envelope assumptions are centralized
-> in `src/services/apiAdapter.ts`.
+> **Implemented by `backend/`** (see `backend/README.md`) and smoke-tested with
+> this frontend. Remaining team-level decisions are tracked in `PLAN.md` and
+> `OPEN_QUESTIONS.md`. Endpoint paths and response-envelope assumptions are
+> centralized in `src/services/apiAdapter.ts`.
+>
+> Backend behaviour worth knowing:
+> - Authentication is an HttpOnly cookie (`parkly_session`); login/signup do not return `token`.
+> - A zone with no accepted report returns `available: 0` and `observedAt: null` (shown as Unknown). Zones also carry additive `code`, `freshness`, `availabilityStatus`.
+> - `POST /operator/reports` returns `201 { report }` for both accepted and rejected reports; the verdict is decided by the database. Operator reports are always stored with source `manual` (the `source` field is ignored).
+> - `GET /operator/reports` returns own reports plus reports for assigned zones (admins: all).
+> - `GET /zones` requires a logged-in user.
 
 Base URL: `VITE_API_BASE_URL` (example: `http://localhost:8000/api`).
 Requests and responses use JSON. The client sends credentialed requests and
