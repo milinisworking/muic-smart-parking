@@ -12,7 +12,7 @@ services:
       TZ: Asia/Bangkok
       PGTZ: Asia/Bangkok
     ports:
-      - "5432:5432"
+      - "${DB_PORT:-5432}:5432"
     volumes:
       - ./database:/docker-entrypoint-initdb.d:ro   # runs 01_, 02_, 03_ in order (tests/ is skipped)
       - pgdata:/var/lib/postgresql/data

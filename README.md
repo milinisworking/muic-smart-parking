@@ -1,9 +1,9 @@
 # MUIC Smart Parking Locator (Team T04)
 
 The repository includes a Vue frontend for driver-facing parking availability
-and operator reports, plus a PostgreSQL schema and data rules. The frontend is
-configured for a backend API, but the backend implementation and API
-specification are not yet present in this repository.
+and operator reports, a TypeScript/Express backend API, plus a PostgreSQL
+schema and data rules. The frontend can run against the backend
+(`VITE_USE_MOCK=false`) or against browser mock fixtures.
 
 > In development, `VITE_USE_MOCK=true` uses browser fixtures. Mock data is not
 > live parking information; the UI labels manual or simulated API snapshots.
@@ -21,7 +21,7 @@ specification are not yet present in this repository.
 ```
 muic-smart-parking/
 ├── database/          PostgreSQL schema, rules, mock seed data, tests  ← see database/README.md
-├── backend/           API (to be added by the backend owner)
+├── backend/           Express + TypeScript API  ← see backend/README.md
 ├── frontend/          Parkly Vue frontend (driver + operator workflows)
 ├── docs/              Reports, diagrams, user-feedback notes
 ├── docker-compose.yml Local PostgreSQL with the mock data pre-loaded
@@ -43,17 +43,29 @@ the database, then returns a response for the page to display.
 ### Main user flows
 
 ```text
-Driver:   Sign up / log in → view parking zones → view zone details
+Driver:   Sign up / log in → view parking zones → view zone details → edit profile
 Operator: Log in → submit an availability report → view report history
 ```
+
+Where each role lands after login (`http://localhost:3000`):
+
+| Role | Lands on | Can access | Blocked from |
+|---|---|---|---|
+| Not logged in | `/login` | login, signup | everything else |
+| Driver | `/zones` | zone list, zone details, profile | `/operator/*` (redirected to `/zones`) |
+| Operator / admin | `/operator/update` | submit report, report log | driver pages (redirected to `/operator/update`) |
+
+Drivers sign up in the app; operators and admins are seeded accounts. To try
+both roles, use two browser profiles (or an incognito window) because a
+login replaces the current session.
 
 Reservation, parking-session, and payment flows are out of scope until matching
 backend endpoints are designed and implemented.
 
 ### Backend file plan
 
-The backend is not implemented yet. This is the proposed folder and file
-structure:
+The backend follows this folder and file structure (implemented; see
+[backend/README.md](backend/README.md) for endpoints and setup):
 
 ```text
 backend/
@@ -104,12 +116,30 @@ files define API endpoints, `services/` contain application rules,
 `repositories/` read and write PostgreSQL data, `schemas/` validate incoming
 data, and `middleware/` handles login, permissions, and errors.
 
-The frontend already has a provisional API contract in
-`frontend/CONTRACT.md`. Confirm its endpoints and response shapes with the
-backend owner before integration. The `backend/` directory currently has no
-working API implementation, so the real end-to-end flows are not available yet.
+The frontend's API contract is in `frontend/CONTRACT.md`; the backend implements
+it and the contract should be kept in sync with `backend/README.md`. Remaining
+open decisions are listed in `PLAN.md`.
 
 ## Getting started
+
+### Run everything (database → backend → frontend)
+
+```bash
+cp .env.example .env                 # root: database password
+docker compose up -d                 # PostgreSQL on localhost:5432
+                                     # port taken? DB_PORT=5434 docker compose up -d
+cd backend
+cp .env.example .env                 # set JWT_SECRET; DATABASE_URL port must match the DB port
+npm install
+npm run seed:demo                    # dev only: demo password "demo-pass-123" for seeded users
+npm run dev                          # API on http://localhost:8000/api
+```
+
+Then, in another terminal, run the frontend (below) with `VITE_USE_MOCK=false`.
+Demo logins: operator `somchai.boo@muic-parking.mock`, admin
+`kittipong.sae@muic-parking.mock`, driver `napat.sri@student.muic-parking.mock`
+(all with `demo-pass-123`), or sign up as a new driver.
+On PowerShell use `$env:DB_PORT='5434'; docker compose up -d` and `copy` instead of `cp`.
 
 ### Run the frontend
 
@@ -124,10 +154,10 @@ npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000). Configure `frontend/.env`
-from [frontend/.env.example](frontend/.env.example) to point to a backend API.
-Mock mode is available for frontend development with `VITE_USE_MOCK=true`.
-The backend API contract is not yet available; see
-[frontend/README.md](frontend/README.md) and
+from [frontend/.env.example](frontend/.env.example) to point to the backend API
+(see [backend/README.md](backend/README.md) to run it, including `npm run seed:demo`
+for demo logins). Mock mode is available with `VITE_USE_MOCK=true`.
+See [frontend/README.md](frontend/README.md) and
 [frontend/OPEN_QUESTIONS.md](frontend/OPEN_QUESTIONS.md).
 
 ### Database setup (optional)
@@ -136,7 +166,7 @@ The backend API contract is not yet available; see
 git clone https://github.com/<owner>/muic-smart-parking.git
 cd muic-smart-parking
 cp .env.example .env
-docker compose up -d        # database ready on localhost:5432
+docker compose up -d        # database ready on localhost:5432 (override with DB_PORT)
 ```
 
 No Docker? See `database/README.md`, option B.
