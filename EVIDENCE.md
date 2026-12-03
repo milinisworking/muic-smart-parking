@@ -233,6 +233,30 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
 - Manual check in the browser by Milin (4 Dec) around the 5-minute mark (Stop within 5 minutes
   shows ฿0, after 5 minutes ฿20): **pass**.
 
+### B12. Rejected reports stay in the "All" report log (found by Milin, 4 Dec)
+- Observation (Milin): in the operator report log, a rejected report appeared under "All" for a
+  moment, then disappeared from "All" and was only visible under "Rejected".
+- Cause: the log lists the newest 10 reports, and it also included the simulated sensor reports.
+  `npm run seed:spots:watch` adds about 240 accepted simulated reports every 60 s, so an operator's
+  report was pushed off page 1 of "All" within a minute. The screen shows a new report at the top
+  straight after submitting, which is why it appeared briefly. "Rejected" still showed it because the
+  simulated reports are all accepted.
+- Expected outcome (written before the fix): the report log (All/Accepted/Rejected, and its total)
+  lists only reports typed in by operators (`source = OPERATOR_MANUAL`), never simulated sensor
+  reports; after an operator's rejected report and a full simulated heartbeat, "All" still shows the
+  rejected report first; the visibility rule (own reports plus assigned zones, admin all) is unchanged;
+  simulated reports still count for availability exactly as before.
+- Fix: `backend/src/repositories/spotReports.repository.ts` lists only `source = 'OPERATOR_MANUAL'`
+  (rows and total). No database rule changed; availability still uses every accepted report.
+- Test: new case in `backend/tests/sessions.integration.test.ts` (real database): operator Wanchai
+  submits a report 1 h in the future (rejected), then a full simulated heartbeat is inserted; "All"
+  page 1 starts with the rejected report, `total` equals the operator-typed reports he can see, and
+  "Rejected" also lists it first.
+- Actual result (4 Dec): integration 6/6 **pass**; backend lint, 36 unit tests and build **pass**.
+  Mutation: removing the filter makes the new test fail (`total` 245 instead of 7) — caught.
+- Manual check in the browser by Milin (4 Dec): rejected reports now stay under "All" as well as
+  "Rejected"; the report log works properly — **pass**. The individual steps were not written down.
+
 ### Check summary (3 Dec, after Phase B)
 
 | Check                                       | Command                                               | Result                                                                     |

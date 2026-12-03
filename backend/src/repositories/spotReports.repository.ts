@@ -55,9 +55,11 @@ export interface SpotReportFilter {
 }
 
 // Same visibility rule as zone reports: admins see all; others see their own plus their assigned zones.
+// The log lists only reports typed in by operators. The simulated sensor feed (seed:spots / seed:spots:watch)
+// adds ~240 accepted reports a minute; listing them pushed operators' own (and rejected) reports off page 1.
 function buildWhere(filter: SpotReportFilter): { sql: string; params: unknown[] } {
   const params: unknown[] = []
-  const clauses: string[] = []
+  const clauses: string[] = ["r.source = 'OPERATOR_MANUAL'"]
   if (filter.role !== 'ADMIN') {
     params.push(filter.userId)
     clauses.push(`(r.reported_by = $${params.length} OR s.zone_id IN (
@@ -69,7 +71,7 @@ function buildWhere(filter: SpotReportFilter): { sql: string; params: unknown[] 
   }
   if (filter.status === 'accepted') clauses.push("r.status = 'ACCEPTED'")
   if (filter.status === 'rejected') clauses.push("r.status <> 'ACCEPTED'")
-  return { sql: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params }
+  return { sql: `WHERE ${clauses.join(' AND ')}`, params }
 }
 
 export async function listSpotReports(filter: SpotReportFilter): Promise<{ rows: SpotReportRow[]; total: number }> {

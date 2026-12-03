@@ -232,6 +232,8 @@ operator-released; `releasedSessionId` is then set.
 
 Query: `page`, `pageSize` (≤ 100), optional `zoneId`, optional `status`
 (`accepted`/`rejected`). Response `{ "reports": [], "page": 1, "pageSize": 10, "total": 0 }`.
+Lists only reports typed in by operators; simulated sensor reports (`npm run seed:spots`,
+`seed:spots:watch`) count for availability but are not part of the log.
 
 ## Parking sessions (driver only; operators get 403)
 
