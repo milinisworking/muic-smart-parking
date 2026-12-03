@@ -1,137 +1,56 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import type { ParkingSession } from '../api/types'
+import * as sessions from '../services/sessions'
 
-const SESSION_KEY_PREFIX = 'parkly-parking-session:'
-const OCCUPIED_KEY = 'parkly-occupied-spots'
-
-export type ParkingSessionStatus = 'active' | 'stopped' | 'paid'
-
-export interface ParkingSession {
-  zoneId: string
-  spotId: string
-  startedAt: number
-  status: ParkingSessionStatus
-}
-
-interface OccupiedSpot {
-  zoneId: string
-  spotId: string
-}
-
-function isParkingSession(value: unknown): value is ParkingSession {
-  if (typeof value !== 'object' || value === null) return false
-  const candidate = value as Record<string, unknown>
-  return typeof candidate.zoneId === 'string'
-    && typeof candidate.spotId === 'string'
-    && typeof candidate.startedAt === 'number'
-    && (candidate.status === 'active' || candidate.status === 'stopped' || candidate.status === 'paid')
-}
-
-function readSession(ownerEmail: string): ParkingSession | null {
-  const raw = localStorage.getItem(`${SESSION_KEY_PREFIX}${ownerEmail.toLowerCase()}`)
-  if (!raw) return null
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return isParkingSession(parsed) ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-function readOccupiedSpots(): OccupiedSpot[] {
-  const raw = localStorage.getItem(OCCUPIED_KEY)
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((spot): spot is OccupiedSpot =>
-      typeof spot === 'object'
-      && spot !== null
-      && typeof spot.zoneId === 'string'
-      && typeof spot.spotId === 'string',
-    )
-  } catch {
-    return []
-  }
-}
-
+/**
+ * The driver's parking session. The backend is the only source of truth: nothing is kept in browser
+ * storage, so a reload, another tab or an operator closing the session is always reflected on the next load.
+ */
 export const useSessionStore = defineStore('session', () => {
   const session = ref<ParkingSession | null>(null)
-  const ownerEmail = ref<string | null>(null)
-  const occupiedSpotsState = ref<OccupiedSpot[]>(readOccupiedSpots())
+  /** The completed session shown on the receipt screen after the driver confirms payment. */
+  const receipt = ref<ParkingSession | null>(null)
+  const loaded = ref(false)
+  /** Set when a session disappeared without the driver finishing it (an operator released the spot). */
+  const endedElsewhere = ref(false)
 
-  function persistOccupiedSpots(): void {
-    localStorage.setItem(OCCUPIED_KEY, JSON.stringify(occupiedSpotsState.value))
+  async function load(): Promise<void> {
+    const previous = session.value
+    session.value = await sessions.getCurrentSession()
+    loaded.value = true
+    if (previous && !session.value && receipt.value?.id !== previous.id) endedElsewhere.value = true
   }
 
-  function setOccupied(spot: OccupiedSpot): void {
-    if (!occupiedSpotsState.value.some((entry) => entry.zoneId === spot.zoneId && entry.spotId === spot.spotId)) {
-      occupiedSpotsState.value = [...occupiedSpotsState.value, spot]
-      persistOccupiedSpots()
-    }
+  async function start(zoneId: string, spotId: string): Promise<ParkingSession> {
+    session.value = await sessions.startSession(zoneId, spotId)
+    receipt.value = null
+    endedElsewhere.value = false
+    return session.value
   }
 
-  function freeSpot(spot: OccupiedSpot): void {
-    occupiedSpotsState.value = occupiedSpotsState.value.filter(
-      (entry) => entry.zoneId !== spot.zoneId || entry.spotId !== spot.spotId,
-    )
-    persistOccupiedSpots()
+  async function stop(): Promise<ParkingSession> {
+    session.value = await sessions.stopSession()
+    return session.value
   }
 
-  function persist(): void {
-    if (!ownerEmail.value) return
-    const sessionKey = `${SESSION_KEY_PREFIX}${ownerEmail.value.toLowerCase()}`
-    if (session.value) localStorage.setItem(sessionKey, JSON.stringify(session.value))
-    else localStorage.removeItem(sessionKey)
+  async function confirmPayment(): Promise<ParkingSession> {
+    const completed = await sessions.confirmPayment()
+    receipt.value = completed
+    session.value = null
+    return completed
   }
 
-  function refreshFromStorage(): void {
-    occupiedSpotsState.value = readOccupiedSpots()
-    if (!ownerEmail.value) return
-    session.value = readSession(ownerEmail.value)
+  function acknowledgeEnded(): void {
+    endedElsewhere.value = false
   }
 
-  function setOwner(email: string | null): void {
-    const nextOwner = email?.toLowerCase() ?? null
-    if (ownerEmail.value === nextOwner) {
-      refreshFromStorage()
-      return
-    }
-    ownerEmail.value = nextOwner
-    session.value = nextOwner ? readSession(nextOwner) : null
-    occupiedSpotsState.value = readOccupiedSpots()
+  function clear(): void {
+    session.value = null
+    receipt.value = null
+    loaded.value = false
+    endedElsewhere.value = false
   }
 
-  function start(zoneId: string, spotId: string): boolean {
-    refreshFromStorage()
-    if (session.value?.status === 'active' || session.value?.status === 'stopped') return false
-    session.value = { zoneId, spotId, startedAt: Date.now(), status: 'active' }
-    setOccupied({ zoneId, spotId })
-    persist()
-    return true
-  }
-
-  function stop(): void {
-    if (session.value?.status !== 'active') return
-    session.value.status = 'stopped'
-    persist()
-  }
-
-  function markPaid(): void {
-    if (session.value?.status !== 'stopped') return
-    freeSpot({ zoneId: session.value.zoneId, spotId: session.value.spotId })
-    session.value.status = 'paid'
-    persist()
-  }
-
-  function isOccupied(zoneId: string, spotId: string): boolean {
-    const globallyOccupied = occupiedSpotsState.value.some((spot) => spot.zoneId === zoneId && spot.spotId === spotId)
-    const currentSession = session.value
-    const sessionOccupied = currentSession?.zoneId === zoneId
-      && currentSession.spotId === spotId
-      && (currentSession.status === 'active' || currentSession.status === 'stopped')
-    return globallyOccupied || sessionOccupied
-  }
-
-  return { session, refreshFromStorage, setOwner, start, stop, markPaid, isOccupied }
+  return { session, receipt, loaded, endedElsewhere, load, start, stop, confirmPayment, acknowledgeEnded, clear }
 })

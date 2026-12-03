@@ -1,24 +1,26 @@
 import { ApiError } from '../api/client'
-import { isApiUser } from '../api/types'
+import { isApiUser, isOperatorSpotReport, isParkingSession } from '../api/types'
 import type {
+  ApiSpot,
   ApiUser,
   AuthResult,
-  OperatorReport,
-  OperatorReportInput,
-  OperatorReportResult,
   OperatorSpotReport,
   OperatorSpotReportInput,
+  OperatorSpotReportResult,
+  ParkingSession,
   SignupInput,
+  SpotInventory,
   UserRole,
   ZoneListResult,
 } from '../api/types'
-import { initialOperatorEntries, initialZones } from './data'
+import { formatSpotCode, getSpots, getSpotSections, isAvailableByZoneSnapshot } from '../services/spotLayout'
+import { initialZones } from './data'
 
 const MOCK_AUTH_KEY = 'parkly-mock-auth'
 const MOCK_USERS_KEY = 'parkly-mock-users'
-const MOCK_REPORTS_KEY = 'parkly-mock-reports'
-const MOCK_SPOT_REPORTS_KEY = 'parkly-mock-spot-reports'
-const MOCK_ZONES_KEY = 'parkly-mock-zones'
+const MOCK_SPOT_REPORTS_KEY = 'parkly-mock-spot-reports-v2'
+const MOCK_SESSIONS_KEY = 'parkly-mock-sessions'
+const MOCK_FEE_PER_HOUR = 20
 const MOCK_PROFILES_KEY = 'parkly-mock-profiles'
 const MOCK_OPERATOR_EMAIL = 'operator1@gmail.com'
 const MOCK_OPERATOR_PASSWORD = '123456789'
@@ -50,60 +52,55 @@ function saveUsers(users: ApiUser[]): void {
   localStorage.setItem(MOCK_USERS_KEY, JSON.stringify(users))
 }
 
-function loadReports(): OperatorReport[] {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(MOCK_REPORTS_KEY) ?? 'null')
-    if (Array.isArray(parsed)) {
-      return parsed.filter((report): report is OperatorReport =>
-        isRecord(report)
-        && typeof report.id === 'string'
-        && typeof report.zoneId === 'string'
-        && typeof report.value === 'number'
-        && typeof report.observedAt === 'string'
-        && typeof report.source === 'string'
-        && (report.verdict === 'Accepted' || report.verdict === 'Rejected')
-        && typeof report.reasonCode === 'string'
-        && typeof report.reason === 'string'
-        && typeof report.createdAt === 'string',
-      )
-    }
-  } catch {
-    return []
-  }
-  const now = new Date().toISOString()
-  return initialOperatorEntries.map((entry) => ({
-    id: String(entry.id),
-    zoneId: 'phy',
-    value: entry.value,
-    observedAt: now,
-    source: 'simulated',
-    verdict: entry.accepted ? 'Accepted' : 'Rejected',
-    reasonCode: entry.reason.toUpperCase().replaceAll(/[^A-Z0-9]+/g, '_'),
-    reason: entry.reason,
-    createdAt: now,
-  }))
-}
-
 function loadSpotReports(): OperatorSpotReport[] {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(MOCK_SPOT_REPORTS_KEY) ?? '[]')
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((report): report is OperatorSpotReport =>
-      isRecord(report)
-      && typeof report.id === 'string'
-      && typeof report.zoneId === 'string'
-      && typeof report.sectionId === 'string'
-      && typeof report.spotNumber === 'number'
-      && Number.isInteger(report.spotNumber)
-      && report.spotNumber > 0
-      && typeof report.available === 'boolean'
-      && typeof report.observedAt === 'string'
-      && typeof report.createdAt === 'string',
-    )
+    return Array.isArray(parsed) ? parsed.filter(isOperatorSpotReport) : []
   } catch {
     return []
   }
 }
+
+interface MockSession extends ParkingSession {
+  ownerEmail: string
+}
+
+function loadSessions(): MockSession[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(MOCK_SESSIONS_KEY) ?? '[]')
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((value): value is MockSession =>
+      isParkingSession(value) && typeof (value as { ownerEmail?: unknown }).ownerEmail === 'string')
+  } catch {
+    return []
+  }
+}
+
+function saveSessions(sessions: MockSession[]): void {
+  localStorage.setItem(MOCK_SESSIONS_KEY, JSON.stringify(sessions))
+}
+
+function withoutOwner(session: MockSession): ParkingSession {
+  return {
+    id: session.id,
+    zoneId: session.zoneId,
+    zoneName: session.zoneName,
+    spotId: session.spotId,
+    section: session.section,
+    status: session.status,
+    startedAt: session.startedAt,
+    stoppedAt: session.stoppedAt,
+    feeBaht: session.feeBaht,
+    completedAt: session.completedAt,
+    completion: session.completion,
+    paymentDeclaredAt: session.paymentDeclaredAt,
+  }
+}
+
+function mockError(status: number, code: string, message: string): ApiError {
+  return new ApiError({ code, message, status })
+}
+
 
 function currentUser(): ApiUser | null {
   const email = sessionStorage.getItem(MOCK_AUTH_KEY)
@@ -247,56 +244,83 @@ export async function mockUpdateProfile(input: ApiUser): Promise<ApiUser> {
   return input
 }
 
+// The two mock car parks. `baselineAvailable` stands in for a simulated sensor feed that is always
+// current: spots no operator has reported follow it, observed "now". It is never frozen in storage.
 function mockZonePayloads() {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(MOCK_ZONES_KEY) ?? 'null')
-    if (Array.isArray(parsed) && parsed.every((zone) =>
-      isRecord(zone)
-      && typeof zone.id === 'string'
-      && typeof zone.name === 'string'
-      && typeof zone.capacity === 'number'
-      && typeof zone.available === 'number'
-      && typeof zone.observedAt === 'string'
-      && typeof zone.source === 'string')) {
-      return parsed
-    }
-  } catch {
-    return initialZones.slice(0, 2).map((zone) => ({
-      id: zone.id,
-      name: zone.name,
-      capacity: zone.capacity,
-      available: zone.available,
-      observedAt: new Date(Date.now() - zone.updatedMinutesAgo * 60_000).toISOString(),
-      source: 'simulated',
-    }))
-  }
-  const result = initialZones.slice(0, 2).map((zone) => ({
+  return initialZones.slice(0, 2).map((zone) => ({
     id: zone.id,
     name: zone.name,
     capacity: zone.capacity,
-    available: zone.available,
-    observedAt: new Date(Date.now() - zone.updatedMinutesAgo * 60_000).toISOString(),
-    source: 'simulated',
+    baselineAvailable: zone.available,
   }))
-  localStorage.setItem(MOCK_ZONES_KEY, JSON.stringify(result))
-  return result
+}
+
+type MockZone = ReturnType<typeof mockZonePayloads>[number]
+
+// Mirrors spot_inventory() in database/04_spots_sessions.sql: a session wins; otherwise the newest of
+// an accepted report or a finished session (spot free at that moment). Mock mode behaves like the real
+// backend with `npm run seed:spots:watch` running: a simulated sensor keeps re-confirming every spot's
+// latest state, so every spot is equally current and none goes stale. (Demonstrate Stale with the real API.)
+function buildMockSpots(zone: MockZone, userEmail: string | null, now: number): ApiSpot[] {
+  const reports = loadSpotReports().filter((report) => report.zoneId === zone.id && report.verdict === 'Accepted')
+  const sessions = loadSessions().filter((session) => session.zoneId === zone.id)
+  const nowIso = new Date(now).toISOString()
+  return getSpotSections(zone.id, zone.name, zone.capacity).flatMap((section) =>
+    getSpots(section).map((spot) => {
+      const open = sessions.find((candidate) => candidate.spotId === spot.id && candidate.status !== 'completed')
+      const report = reports
+        .filter((candidate) => candidate.spotId === spot.id)
+        .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0]
+      const finished = sessions
+        .filter((candidate) => candidate.spotId === spot.id && candidate.completedAt)
+        .map((candidate) => candidate.completedAt!)
+        .sort((a, b) => Date.parse(b) - Date.parse(a))[0]
+      let available: boolean
+      if (finished && (!report || Date.parse(finished) > Date.parse(report.observedAt))) available = true
+      else if (report) available = report.available
+      else available = isAvailableByZoneSnapshot(section, spot, zone.baselineAvailable)
+      const status: ApiSpot['status'] = open ? 'in_session' : available ? 'available' : 'occupied'
+      return {
+        id: spot.id,
+        section: section.id,
+        number: spot.index + 1,
+        status,
+        observedAt: nowIso,
+        heldByYou: Boolean(open && userEmail && open.ownerEmail === userEmail),
+      }
+    }))
+}
+
+// Mirrors zone_spot_availability(): totals come from the spots, FULL only when every spot is fresh.
+function mockZoneFromSpots(zone: MockZone, spots: ApiSpot[], now: number): ZoneListResult['zones'][number] {
+  const count = (status: ApiSpot['status']) => spots.filter((spot) => spot.status === status).length
+  const available = count('available')
+  const stale = count('stale')
+  const unknown = count('unknown')
+  const status = available > 0 ? 'Available' : stale + unknown === 0 ? 'Full' : stale > 0 ? 'Stale' : 'Unknown'
+  const latest = spots.reduce((max, spot) => Math.max(max, spot.observedAt ? Date.parse(spot.observedAt) : 0), 0)
+  return {
+    id: zone.id,
+    name: zone.name,
+    capacity: zone.capacity,
+    available,
+    observedAt: latest ? new Date(latest).toISOString() : null,
+    source: 'simulated',
+    status,
+    statusFromServer: true,
+    updatedMinutesAgo: latest ? Math.max(0, Math.floor((now - latest) / 60_000)) : null,
+    unknownSpots: unknown,
+    staleSpots: stale,
+  }
 }
 
 export async function mockZones(): Promise<ZoneListResult> {
   const now = Date.now()
+  const email = currentUser()?.email ?? null
   return {
-    zones: mockZonePayloads().map((zone) => ({
-      id: zone.id,
-      name: zone.name,
-      capacity: zone.capacity,
-      available: zone.available,
-      observedAt: zone.observedAt,
-      source: zone.source,
-      status: 'Unknown',
-      updatedMinutesAgo: null,
-    })),
+    zones: mockZonePayloads().map((zone) => mockZoneFromSpots(zone, buildMockSpots(zone, email, now), now)),
     serverNow: now,
-    freshnessThresholdMinutes: null,
+    freshnessThresholdMinutes: 10,
   }
 }
 
@@ -308,66 +332,156 @@ export async function mockZone(id: string): Promise<{
   const result = await mockZones()
   const zone = result.zones.find((candidate) => candidate.id === id)
   if (!zone) throw new ApiError({ code: 'NOT_FOUND', message: 'Zone not found.', status: 404 })
-  return { zone, serverNow: result.serverNow, freshnessThresholdMinutes: null }
+  return { zone, serverNow: result.serverNow, freshnessThresholdMinutes: result.freshnessThresholdMinutes }
 }
 
-export async function mockSubmitReport(input: OperatorReportInput): Promise<OperatorReport> {
-  const zone = mockZonePayloads().find((candidate) => candidate.id === input.zoneId)
-  if (!zone) throw new ApiError({ code: 'NOT_FOUND', message: 'Zone not found.', status: 404 })
-  const accepted = input.available >= 0 && input.available <= zone.capacity
-  const report: OperatorReport = {
-    id: `mock-${crypto.randomUUID()}`,
-    zoneId: zone.id,
-    value: input.available,
-    observedAt: input.observedAt,
-    source: input.source,
-    verdict: accepted ? 'Accepted' : 'Rejected',
-    reasonCode: accepted ? 'ACCEPTED' : input.available < 0 ? 'BELOW_ZERO' : 'ABOVE_CAPACITY',
-    reason: accepted ? 'Accepted' : input.available < 0 ? 'Below zero' : `Above capacity (${zone.capacity})`,
-    createdAt: new Date().toISOString(),
-  }
-  const reports = loadReports()
-  localStorage.setItem(MOCK_REPORTS_KEY, JSON.stringify([report, ...reports]))
-  if (accepted) {
-    const zones = mockZonePayloads().map((candidate) => candidate.id === zone.id
-      ? { ...candidate, available: input.available, observedAt: input.observedAt, source: input.source }
-      : candidate)
-    localStorage.setItem(MOCK_ZONES_KEY, JSON.stringify(zones))
-  }
-  return report
+// --- Per-spot reports and sessions (browser-only imitation of database/04_spots_sessions.sql) ---
+
+function requireMockUser(): ApiUser {
+  const user = currentUser()
+  if (!user) throw mockError(401, 'UNAUTHENTICATED', 'Please log in.')
+  return user
+}
+
+function openSessions(): MockSession[] {
+  return loadSessions().filter((session) => session.status !== 'completed')
 }
 
 export async function mockSubmitSpotReport(input: OperatorSpotReportInput): Promise<OperatorSpotReport> {
+  const user = requireMockUser()
+  if (user.role !== 'operator') throw mockError(403, 'FORBIDDEN', 'No access')
+  const now = Date.now()
+  const observedAt = input.observedAt ?? new Date(now).toISOString()
+  const spotId = formatSpotCode(input.sectionId, input.spotNumber)
+  const reports = loadSpotReports()
+  const latest = reports.find((report) => report.zoneId === input.zoneId && report.spotId === spotId && report.verdict === 'Accepted')
+  let reasonCode = 'ACCEPTED'
+  let reason = 'Spot report accepted'
+  if (Date.parse(observedAt) > now + 2 * 60_000) {
+    reasonCode = 'REJECTED_FUTURE_TIMESTAMP'
+    reason = 'Observation time is in the future'
+  } else if (latest && Date.parse(observedAt) <= Date.parse(latest.observedAt)) {
+    reasonCode = 'REJECTED_OUT_OF_ORDER'
+    reason = 'Observation is not newer than the latest accepted report'
+  }
+  let releasedSessionId: string | null = null
+  if (reasonCode === 'ACCEPTED' && input.available) {
+    const sessions = loadSessions()
+    const held = sessions.find((session) => session.status !== 'completed' && session.zoneId === input.zoneId
+      && session.spotId === spotId && Date.parse(session.startedAt) < Date.parse(observedAt))
+    if (held) {
+      const completedAt = new Date(now).toISOString()
+      held.stoppedAt ??= observedAt
+      held.feeBaht ??= mockFee(held.startedAt, held.stoppedAt)
+      Object.assign(held, { status: 'completed', completedAt, completion: 'operator_released', paymentDeclaredAt: completedAt })
+      saveSessions(sessions)
+      releasedSessionId = held.id
+      reason = 'Spot report accepted; the parking session on this spot was closed'
+    }
+  }
   const report: OperatorSpotReport = {
     id: `mock-${crypto.randomUUID()}`,
-    ...input,
-    createdAt: new Date().toISOString(),
+    zoneId: input.zoneId,
+    sectionId: input.sectionId,
+    spotNumber: input.spotNumber,
+    spotId,
+    available: input.available,
+    observedAt,
+    source: 'manual',
+    verdict: reasonCode === 'ACCEPTED' ? 'Accepted' : 'Rejected',
+    reasonCode,
+    reason,
+    createdAt: new Date(now).toISOString(),
+    releasedSessionId,
   }
-  const reports = loadSpotReports()
   localStorage.setItem(MOCK_SPOT_REPORTS_KEY, JSON.stringify([report, ...reports]))
   return report
 }
 
-export async function mockSpotReports(zoneId?: string): Promise<OperatorSpotReport[]> {
-  const reports = loadSpotReports()
-  return zoneId ? reports.filter((report) => report.zoneId === zoneId) : reports
-}
-
-export async function mockReports(filters: {
+export async function mockSpotReports(filters: {
   page: number
   pageSize: number
   zoneId?: string
   status?: string
-}): Promise<OperatorReportResult> {
-  let reports = loadReports()
+}): Promise<OperatorSpotReportResult> {
+  let reports = loadSpotReports()
   if (filters.zoneId) reports = reports.filter((report) => report.zoneId === filters.zoneId)
   if (filters.status) reports = reports.filter((report) => report.verdict.toLowerCase() === filters.status?.toLowerCase())
-  const total = reports.length
   const start = (filters.page - 1) * filters.pageSize
-  return {
-    reports: reports.slice(start, start + filters.pageSize),
-    page: filters.page,
-    pageSize: filters.pageSize,
-    total,
+  return { reports: reports.slice(start, start + filters.pageSize), page: filters.page, pageSize: filters.pageSize, total: reports.length }
+}
+
+export async function mockZoneSpots(zoneId: string): Promise<SpotInventory> {
+  const user = requireMockUser()
+  const zone = mockZonePayloads().find((candidate) => candidate.id === zoneId)
+  if (!zone) throw mockError(404, 'ZONE_NOT_FOUND', 'Parking zone not found')
+  const now = Date.now()
+  return { zoneId, spots: buildMockSpots(zone, user.email, now), serverNow: now }
+}
+
+function mockFee(startedAt: string, stoppedAt: string): number {
+  const hours = Math.ceil((Date.parse(stoppedAt) - Date.parse(startedAt)) / 3_600_000)
+  return Math.max(1, hours) * MOCK_FEE_PER_HOUR
+}
+
+export async function mockCurrentSession(): Promise<ParkingSession | null> {
+  const user = requireMockUser()
+  const session = openSessions().find((candidate) => candidate.ownerEmail === user.email)
+  return session ? withoutOwner(session) : null
+}
+
+export async function mockStartSession(zoneId: string, spotId: string): Promise<ParkingSession> {
+  const user = requireMockUser()
+  if (user.role !== 'driver') throw mockError(403, 'FORBIDDEN', 'Only driver accounts can park')
+  if (openSessions().some((session) => session.ownerEmail === user.email)) {
+    throw mockError(409, 'SESSION_EXISTS', 'You already have an unfinished parking session')
   }
+  const spot = (await mockZoneSpots(zoneId)).spots.find((candidate) => candidate.id === spotId)
+  if (!spot) throw mockError(404, 'SPOT_NOT_FOUND', 'Parking spot not found')
+  if (spot.status === 'in_session') throw mockError(409, 'SPOT_TAKEN', 'Another driver has just taken this spot. Please choose another one.')
+  if (spot.status !== 'available') throw mockError(409, 'SPOT_UNAVAILABLE', 'This spot is not available any more. The map has been refreshed.')
+  const zone = mockZonePayloads().find((candidate) => candidate.id === zoneId)
+  const session: MockSession = {
+    id: `mock-${crypto.randomUUID()}`,
+    ownerEmail: user.email,
+    zoneId,
+    zoneName: zone?.name ?? zoneId,
+    spotId,
+    section: spot.section,
+    status: 'active',
+    startedAt: new Date().toISOString(),
+    stoppedAt: null,
+    feeBaht: null,
+    completedAt: null,
+    completion: null,
+    paymentDeclaredAt: null,
+  }
+  saveSessions([...loadSessions(), session])
+  return withoutOwner(session)
+}
+
+export async function mockStopSession(): Promise<ParkingSession> {
+  const user = requireMockUser()
+  const sessions = loadSessions()
+  const session = sessions.find((candidate) => candidate.ownerEmail === user.email && candidate.status !== 'completed')
+  if (!session) throw mockError(404, 'NO_ACTIVE_SESSION', 'You have no unfinished parking session')
+  if (session.status === 'active') {
+    session.status = 'payment_pending'
+    session.stoppedAt = new Date().toISOString()
+    session.feeBaht = mockFee(session.startedAt, session.stoppedAt)
+    saveSessions(sessions)
+  }
+  return withoutOwner(session)
+}
+
+export async function mockConfirmPayment(): Promise<ParkingSession> {
+  const user = requireMockUser()
+  const sessions = loadSessions()
+  const session = sessions.find((candidate) => candidate.ownerEmail === user.email && candidate.status !== 'completed')
+  if (!session) throw mockError(404, 'NO_ACTIVE_SESSION', 'You have no unfinished parking session')
+  if (session.status === 'active') throw mockError(409, 'SESSION_NOT_STOPPED', 'Stop the parking session before confirming payment')
+  const now = new Date().toISOString()
+  Object.assign(session, { status: 'completed', completedAt: now, completion: 'driver_self_confirmed', paymentDeclaredAt: now })
+  saveSessions(sessions)
+  return withoutOwner(session)
 }

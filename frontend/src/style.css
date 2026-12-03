@@ -126,6 +126,8 @@ button { cursor: pointer; }
 .parking-spot.occupied { color: #a0a8b6; background: #e5e8ee; }
 .parking-spot.selected { border-color: #8c6bff; background: #7458ef; color: #fff; font-weight: 750; }
 .parking-spot.available { border-color: #a8dff2; background: #fff; color: #3698ba; }
+.parking-spot.not-known { border-style: dashed; border-color: #c9cfda; background: #fafbfc; color: #8d96a6; }
+.parking-spot.held { border-color: #8c6bff; background: #efeaff; color: #6247d8; }
 .lane { display: flex; flex-direction: column; align-items: center; justify-content: space-between; border-radius: 10px; background: #f3f5fa; color: #a7b7d1; font-size: 23px; padding: 18px 0 11px; }
 .lane small { color: #3698ba; font-size: 10px; font-weight: 700; }
 .pillar-labels { display: grid; grid-template-columns: 1fr .48fr 1fr; gap: 7px; padding: 0 10px; color: #8791a3; font-size: 10px; }
@@ -137,6 +139,7 @@ button { cursor: pointer; }
 .legend i { width: 7px; height: 7px; border-radius: 2px; background: #e1e5ed; }
 .legend .legend-selected { background: #7555ef; }
 .legend .legend-open { background: #a8dff2; }
+.legend .legend-unknown { border: 1px dashed #b6bdca; background: #fafbfc; }
 .summary-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; border-radius: 15px; background: #f6f7fb; padding: 12px; }
 .summary-strip strong { color: #7053ed; }
 .summary-strip small { display: block; margin-top: 3px; color: #8993a5; font-size: 9px; }
