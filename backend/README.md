@@ -10,7 +10,7 @@ validates input shape, calls the database and maps results to the contract in `f
 Requires Node.js **22.9 or newer** (the scripts use `--env-file-if-exists`) and the project database.
 
 ```bash
-# from the repo root: PostgreSQL 16 with schema + rules + seed (+ 04_spots_sessions.sql)
+# from the repo root: PostgreSQL 16 with schema + rules + seed (+ 04_spots_sessions.sql, 05_demo_fee_free_minutes.sql)
 DB_PORT=5434 docker compose up -d          # PowerShell: $env:DB_PORT='5434'; docker compose up -d
 cd backend
 cp .env.example .env                        # set JWT_SECRET (>= 32 chars); DATABASE_URL port must match DB_PORT

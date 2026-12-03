@@ -155,7 +155,8 @@ because the browser closes or a timer expires.
    payment and opens `/payment`. The occupied spot remains unavailable while
    awaiting completion.
 3. `/payment` shows the session's spot and demo fee. The current mock
-   calculates ฿20 per started hour, with a minimum of ฿20. Show a static QR;
+   calculates the same fee as the database: ฿0 for the first 5 minutes, then
+   ฿20 per started hour (5:01 → ฿20, 1:00:01 → ฿40). Show a static QR;
    the driver manually enters the displayed fee in their banking app and
    initiates the transfer there. The app does not generate a QR containing a
    verified amount or check the transfer/amount. **Save QR to Photos** only

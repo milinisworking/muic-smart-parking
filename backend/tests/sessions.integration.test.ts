@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 //   TEST_DATABASE_URL=postgresql://parking_admin:change_me_locally@localhost:5434/parking_test npm run test:integration
 const testDatabaseUrl = process.env.TEST_DATABASE_URL
 
-const SQL_FILES = ['01_schema.sql', '02_rules.sql', '03_seed.sql', '04_spots_sessions.sql']
+const SQL_FILES = ['01_schema.sql', '02_rules.sql', '03_seed.sql', '04_spots_sessions.sql', '05_demo_fee_free_minutes.sql']
 
 describe.skipIf(!testDatabaseUrl)('sessions against a real database', () => {
   let admin: pg.Pool
