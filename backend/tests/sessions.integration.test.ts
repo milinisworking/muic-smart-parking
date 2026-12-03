@@ -136,4 +136,29 @@ describe.skipIf(!testDatabaseUrl)('sessions against a real database', () => {
       "SELECT completion, completed_by FROM parking_session WHERE driver_id = $1 ORDER BY session_id DESC LIMIT 1", [driver])
     expect(closed.rows[0]).toEqual({ completion: 'OPERATOR_RELEASED', completed_by: operatorId })
   })
+
+  it('the report log keeps an operator rejected report under "All" after a simulated sensor heartbeat', async () => {
+    const auth = `Bearer ${issueToken(operatorId)}`
+    const rejected = await request(app).post('/api/operator/spot-reports').set('Authorization', auth)
+      .send({ zoneId: String(zoneId), sectionId: 'C', spotNumber: 5, available: true,
+              observedAt: new Date(Date.now() + 3_600_000).toISOString() })
+    expect(rejected.body.report).toMatchObject({ verdict: 'Rejected', reasonCode: 'REJECTED_FUTURE_TIMESTAMP' })
+
+    // The simulated feed (npm run seed:spots / seed:spots:watch) adds many accepted reports afterwards.
+    const simulated = await admin.query('SELECT sum(accepted)::int AS n FROM simulate_spot_reports(now())')
+    expect(simulated.rows[0].n).toBeGreaterThan(10)
+
+    const all = await request(app).get('/api/operator/spot-reports?page=1&pageSize=10').set('Authorization', auth)
+    expect(all.status).toBe(200)
+    expect(all.body.reports[0].id).toBe(rejected.body.report.id)
+    const manualVisible = Number((await admin.query(
+      `SELECT count(*) FROM spot_report r JOIN parking_slot s USING (slot_id)
+        WHERE r.source = 'OPERATOR_MANUAL'
+          AND (r.reported_by = $1 OR s.zone_id IN (SELECT zone_id FROM operator_zone_assignment WHERE user_id = $1))`,
+      [operatorId])).rows[0].count)
+    expect(all.body.total).toBe(manualVisible)
+
+    const onlyRejected = await request(app).get('/api/operator/spot-reports?page=1&pageSize=10&status=rejected').set('Authorization', auth)
+    expect(onlyRejected.body.reports[0].id).toBe(rejected.body.report.id)
+  })
 })
