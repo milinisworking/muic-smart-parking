@@ -284,7 +284,7 @@ _Each member writes their own entry. These are intentionally left for the member
   `backend/src/routes/{zones,operatorReports,sessions}/`, `backend/tests/{zones,spotReports,sessions,sessions.integration}.test.ts`;
   `frontend/src/services/{apiAdapter,freshness,sessions}.ts`, `frontend/src/stores/{parking,session}.ts`,
   `frontend/src/views/Screens.vue`; commit `46617cb` (initial database) and the commits on branch
-  `backend/spot-sessions`.
+  `backend-spot-sessions`.
 - What I inspected: I tested the website myself and found that after an operator released my
   driver's spot, the zone list showed "Stale" instead of current data; this led to the fix in B8
   (a finished session counts as fresh information; the mock follows the database rules). A second
