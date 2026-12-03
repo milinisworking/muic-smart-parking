@@ -103,3 +103,21 @@ export function isAvailableByZoneSnapshot(
 ): boolean {
   return section.availabilityOffset + spot.index < Math.max(0, availableCount)
 }
+
+// Page of the spot map (SPOTS_PER_PAGE spots per page) that shows this spot; 0 if it is not in the section.
+export function getSpotPageForId(section: SpotSection, spotId: string): number {
+  const index = getSpots(section).findIndex((spot) => spot.id === spotId)
+  return index < 0 ? 0 : Math.floor(index / SPOTS_PER_PAGE)
+}
+
+// Text on a spot of the map. A spot held by a session reads "Reserved" only for its holder; for every
+// other driver it reads "Occupied", the same as an Occupied report, so nobody learns whose session it is.
+export function spotStatusText(status: string | undefined, heldByYou: boolean, label: string): string {
+  switch (status) {
+    case 'available': return label
+    case 'occupied': return 'Occupied'
+    case 'in_session': return heldByYou ? 'Reserved' : 'Occupied'
+    case 'stale': return 'Old data'
+    default: return 'Unknown'
+  }
+}

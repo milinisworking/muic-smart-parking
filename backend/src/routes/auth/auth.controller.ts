@@ -34,8 +34,11 @@ export const login: RequestHandler = async (req, res) => {
   res.json({ user, token })
 }
 
+// Also returns a token: a tab opened after login has no token of its own and is identified by the shared
+// cookie (whoever logged in last). Keeping this token pins the tab to that user, so a later login in another
+// tab cannot silently switch it to a different account.
 export const me: RequestHandler = (req: Request, res) => {
-  res.json({ user: service.toApiUser(req.user!) })
+  res.json({ user: service.toApiUser(req.user!), token: service.issueToken(req.user!.user_id) })
 }
 
 export const updateMe: RequestHandler = async (req, res) => {

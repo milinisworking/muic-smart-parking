@@ -140,6 +140,15 @@ The spot-map availability must come from per-spot status, not from guessing
 which spot IDs correspond to a zone-wide available count. A stale, unknown,
 occupied, or already reserved/active spot is not reservable.
 
+A spot held by a session reads **Reserved** only for the driver who holds it
+(`heldByYou`); every other driver sees it as **Occupied**, exactly like an
+Occupied report. While a driver has an unfinished session the map is
+view-only: no spot can be selected, a notice names the reserved spot, and
+the bottom button is **Go to My Parking** instead of Confirm. The home
+screen's **View my reserved spot** opens the map at the reserved spot's zone,
+section and page (with payment pending it reads **Continue to payment** and
+opens `/payment`).
+
 With the real API the map comes only from per-spot inventory
 (`GET /zones/{id}/spots`). Only mock mode falls back to the mock zone count for
 spots nobody reported.

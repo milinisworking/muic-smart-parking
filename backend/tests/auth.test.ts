@@ -47,6 +47,20 @@ describe('auth', () => {
     expect(verifyToken(res.body.token)).toBe(7)
   })
 
+  it('GET /auth/me returns a token for the same user, so a new tab that started from the cookie stays that user', async () => {
+    mocked.findUserById.mockImplementation(async (id: number) => userRow({ user_id: id, email: `user${id}@example.test` }))
+    const fromCookie = await request(app).get('/api/auth/me').set('Cookie', `parkly_session=${issueToken(8)}`)
+    expect(fromCookie.status).toBe(200)
+    expect(fromCookie.body.user.id).toBe('8')
+    expect(verifyToken(fromCookie.body.token)).toBe(8)
+    expect(JSON.stringify(fromCookie.body)).not.toContain('hash')
+    // Later another account logs in in a different tab (the cookie now belongs to user 7): the pinned tab stays user 8.
+    const later = await request(app).get('/api/auth/me')
+      .set('Cookie', `parkly_session=${issueToken(7)}`)
+      .set('Authorization', `Bearer ${fromCookie.body.token}`)
+    expect(later.body.user.id).toBe('8')
+  })
+
   it('prefers the per-tab Bearer token over a cookie left by another login in the same browser', async () => {
     mocked.findUserById.mockImplementation(async (id: number) => userRow({ user_id: id, email: `user${id}@example.test` }))
     const res = await request(app).get('/api/auth/me')

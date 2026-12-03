@@ -14,7 +14,13 @@ export async function signup(input: SignupInput): Promise<ApiUser> {
   return result.user
 }
 
-export const getCurrentUser = () => apiAdapter.me()
+// Pins this tab to the user it starts as: a tab opened after login has no token yet and is identified by the
+// shared cookie; keeping the returned token stops a later login in another tab from switching this tab's account.
+export async function getCurrentUser(): Promise<ApiUser> {
+  const result = await apiAdapter.restoreSession()
+  if (result.token) saveApiToken(result.token)
+  return result.user
+}
 
 export const updateProfile = (input: { name: string; licensePlate?: string; carModel?: string }) =>
   apiAdapter.updateProfile(input)

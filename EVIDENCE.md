@@ -257,6 +257,65 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
 - Manual check in the browser by Milin (4 Dec): rejected reports now stay under "All" as well as
   "Rejected"; the report log works properly — **pass**. The individual steps were not written down.
 
+### B13. "Reserved" only for the driver's own spot; home button shows the reserved spot (Milin, 4 Dec)
+- Observation (Milin): napat took a spot; logged in as Milin, the spot map showed napat's spot as
+  "Reserved", but other drivers should see "Occupied", and only napat should see "Reserved". Also,
+  with a session open, "View my parking session" on the home screen opened My Parking, but it should
+  open the spot map showing the reserved spot, with no new spot selectable (one spot per driver).
+- Cause: the spot map labelled a spot held by someone else "Reserved" and the driver's own "Yours".
+  The API was already correct: it only tells the holder `heldByYou`, never who else holds a spot.
+- Expected outcome (written before the change): own held spot → "Reserved" (purple); a spot held by
+  another driver → "Occupied", looking exactly like an Occupied report, so nothing reveals that it is
+  a session; with an active session, the home button opens the spot map in the session's zone,
+  section and page so the "Reserved" spot is visible; no spot can be selected there and Confirm is
+  replaced by "Go to My Parking"; with payment pending the home button still opens Payment; without a
+  session nothing changes. Server rules unchanged (`SESSION_EXISTS` still blocks a second session).
+- Change (frontend only): `spotStatusText()` and `getSpotPageForId()` in
+  `frontend/src/services/spotLayout.ts`; `frontend/src/views/Screens.vue` uses them, makes the map
+  view-only while a session is open (`canChooseSpot`), adds the notice, the "Reserved by you" legend
+  and the "Go to My Parking" button, and the spot map now also polls the session. WORKFLOW.md and
+  CONTRACT.md updated. No backend or database change.
+- Test: `frontend/src/services/spotLayout.test.ts` (Reserved for the holder, Occupied for others,
+  other statuses unchanged; page of A-01, A-10, A-11, A-30, L2-014).
+- Actual result (4 Dec): frontend type-check, 39 tests, build **pass**; lint 0 errors (529 warnings,
+  formatting style; 525 before). Mutation: showing "Reserved" to other drivers again makes the new
+  test fail — caught. The screen behaviour itself (view-only map, buttons, opening at the right page)
+  has no automated test.
+- Manual check in the browser with two driver accounts (Milin, 4 Dec): **failed** — both tabs showed
+  the same reserved spot and one showed "An operator confirmed your car has left". Cause and fix in
+  B14 (a tab without its own token followed the shared cookie); the B13 change itself was not the cause.
+  Retest after B14 by Milin (4 Dec): "right now the reserve and occupied works perfectly" — **pass**.
+  The individual steps were not written down.
+
+### B14. A newly opened tab must not follow whoever logged in last (found by Milin, 4 Dec)
+- Observation (Milin, while testing B13 with two accounts): both tabs showed the same reserved
+  spot although only one account had chosen it, and the other tab then showed "An operator
+  confirmed your car has left. Your parking session is closed."
+- Cause: B10 only covered tabs where the login happened, because only login/signup returned the
+  per-tab token. A tab opened afterwards (new tab or typed address) has no token, so the app asked
+  `GET /auth/me` with the shared cookie, which belongs to whoever logged in last, and kept using the
+  cookie for every request. When another tab logged in, that tab silently became the other account:
+  it showed that account's reserved spot, and when the account it showed lost its session, the app
+  took this for an operator release and showed the message.
+- Expected outcome (written before the fix): `GET /auth/me` also returns a `token` for the same user;
+  a tab that restores its login from the cookie keeps that token, so from then on it stays the same
+  account even after other tabs log in as someone else; a tab that already has a token is
+  unchanged; logout and 401 still clear the tab's token; no response reveals another user.
+- Fix: `auth.controller.ts` `me` also returns `token`; `apiAdapter.restoreSession()` reads it and
+  `services/auth.ts` `getCurrentUser()` saves it for the tab. CONTRACT.md updated (`GET /auth/me`).
+- Test: `backend/tests/auth.test.ts` (cookie-only `/auth/me` returns a token for that user; with the
+  cookie later belonging to another user, that token still gives the first user);
+  `frontend/src/services/auth.test.ts` (a new tab saves the restored token; mock mode leaves the token
+  alone; logout clears it).
+- Actual result (4 Dec): backend lint, 37 unit tests, build **pass**; frontend type-check, 42 tests,
+  build **pass**, lint 0 errors. Mutation: `me` without the token → backend test fails; not saving it
+  → frontend test fails — both caught. Live check against the running backend: login as napat; a
+  cookie-only `/auth/me` returned a token; after wanchai logged in with the same cookie, the cookie
+  alone gave wanchai but the kept token still gave napat — **pass**.
+- Manual retest in the browser with two driver accounts by Milin (4 Dec): the accounts stayed
+  separate and "the reserve and occupied works perfectly" — **pass**. The individual steps were not
+  written down.
+
 ### Check summary (3 Dec, after Phase B)
 
 | Check                                       | Command                                               | Result                                                                     |

@@ -25,6 +25,8 @@ import {
   getSpots,
   getSpotsOnPage,
   SPOTS_PER_SIDE,
+  getSpotPageForId,
+  spotStatusText,
   type ParkingSpot,
 } from '../services/spotLayout'
 
@@ -204,7 +206,8 @@ async function pollCurrentScreen(): Promise<void> {
     succeeded = await store.loadZone(route.params.id)
   } else if (isSpots.value) {
     if (!store.zonesLoaded) await store.loadZones()
-    succeeded = await store.loadSpots(store.selectedZoneId)
+    const [spotsOk, sessionOk] = await Promise.all([store.loadSpots(store.selectedZoneId), loadSession()])
+    succeeded = spotsOk && sessionOk
   } else if (isSession.value || isPayment.value) {
     succeeded = await loadSession()
     await syncSessionRoute()
@@ -295,6 +298,31 @@ function selectZone(zoneId: string) {
 function openSpotMap() {
   store.selectedSpot = ''
   void router.push('/spots')
+}
+
+// Opens the spot map at the driver's reserved spot (zone, section and page), so they can see it.
+function openMySpot() {
+  const current = sessionStore.session
+  if (!current) return
+  if (current.status === 'payment_pending') {
+    void router.push('/payment')
+    return
+  }
+  store.chooseZone(current.zoneId)
+  const zone = store.zones.find((candidate) => candidate.id === current.zoneId)
+  const sections = zone ? getSpotSections(zone.id, zone.name, zone.capacity) : []
+  const section = sections.find((candidate) => candidate.id === current.section)
+  if (section) {
+    floor.value = section.id
+    store.selectedFloor = section.id
+    spotPage.value = getSpotPageForId(section, current.spotId)
+  }
+  store.selectedSpot = ''
+  void router.push('/spots')
+}
+
+function openMyParking() {
+  void router.push(sessionStore.session?.status === 'payment_pending' ? '/payment' : '/session')
 }
 
 async function confirmSpot() {
@@ -440,7 +468,13 @@ function zoneName(zoneId: string): string {
 }
 
 function selectSpot(spot: ParkingSpot) {
-  if (isSpotAvailable(spot) && store.selectedZone) store.selectedSpot = spot.id
+  if (canChooseSpot(spot) && store.selectedZone) store.selectedSpot = spot.id
+}
+
+// One spot per driver: while the driver has an unfinished session, the map is view-only.
+// (The server enforces this too: SESSION_EXISTS.)
+function canChooseSpot(spot: ParkingSpot): boolean {
+  return !sessionStore.session && isSpotAvailable(spot)
 }
 
 // Only a fresh "available" spot that nobody holds can be chosen; stale/unknown/reserved/occupied cannot.
@@ -463,13 +497,7 @@ function spotClass(spot: ParkingSpot): Record<string, boolean> {
 function spotLabel(spot: ParkingSpot): string {
   if (store.selectedSpot === spot.id) return 'Selected'
   const info = store.spotFor(spot.id)
-  switch (info?.status) {
-    case 'available': return spot.label
-    case 'occupied': return 'Occupied'
-    case 'in_session': return info.heldByYou ? 'Yours' : 'Reserved'
-    case 'stale': return 'Old data'
-    default: return 'Unknown'
-  }
+  return spotStatusText(info?.status, info?.heldByYou === true, spot.label)
 }
 
 function changeFloor(value: string) {
@@ -647,7 +675,7 @@ onBeforeUnmount(() => {
         You are parked at {{ sessionStore.session.spotId }} ({{ sessionStore.session.zoneName }}).
       </div>
       <div v-if="isDriver" class="bottom-action">
-        <BaseButton v-if="sessionStore.session" @click="router.push(sessionStore.session.status === 'payment_pending' ? '/payment' : '/session')">View my parking session</BaseButton>
+        <BaseButton v-if="sessionStore.session" @click="openMySpot">{{ sessionStore.session.status === 'payment_pending' ? 'Continue to payment' : 'View my reserved spot' }}</BaseButton>
         <BaseButton v-else :disabled="!selectedZone.id" @click="openSpotMap">Select Parking Spot</BaseButton>
       </div>
     </section>
@@ -709,8 +737,11 @@ onBeforeUnmount(() => {
         <span>Spots {{ spotPageRange }} of {{ activeSpotSection.spotCount }} · Group {{ spotPage + 1 }}/{{ spotPageCount }}</span>
         <button type="button" aria-label="Next group of parking spots" :disabled="spotPage + 1 >= spotPageCount" @click="changeSpotPage(1)">›</button>
       </div>
-      <div class="legend"><span><i />Occupied / reserved</span><span><i class="legend-open" />Available</span><span><i class="legend-unknown" />Unknown / old</span><span><i class="legend-selected" />Selected</span></div>
+      <div class="legend"><span><i />Occupied</span><span v-if="sessionStore.session"><i class="legend-held" />Reserved by you</span><span><i class="legend-open" />Available</span><span><i class="legend-unknown" />Unknown / old</span><span><i class="legend-selected" />Selected</span></div>
       <p v-if="store.spotsError" class="text-center text-xs text-red-600" role="alert">{{ store.spotsError }}</p>
+      <div v-if="sessionStore.session" class="suggestion" role="status">
+        You have reserved {{ sessionStore.session.spotId }} ({{ sessionStore.session.zoneName }}). One spot per driver — stop your session in My Parking before choosing another.
+      </div>
       <div class="parking-map">
         <div class="spot-column">
           <button
@@ -718,7 +749,7 @@ onBeforeUnmount(() => {
             :key="spot.id"
             class="parking-spot"
             :class="spotClass(spot)"
-            :disabled="!isSpotAvailable(spot)"
+            :disabled="!canChooseSpot(spot)"
             :aria-label="`${spot.label}: ${spotLabel(spot)}`"
             @click="selectSpot(spot)"
           >
@@ -732,7 +763,7 @@ onBeforeUnmount(() => {
             :key="spot.id"
             class="parking-spot"
             :class="spotClass(spot)"
-            :disabled="!isSpotAvailable(spot)"
+            :disabled="!canChooseSpot(spot)"
             :aria-label="`${spot.label}: ${spotLabel(spot)}`"
             @click="selectSpot(spot)"
           >
@@ -750,7 +781,10 @@ onBeforeUnmount(() => {
         <div><strong>{{ store.selectedSpot || 'Choose a spot' }}</strong><small>{{ activeSpotSection.label }}<template v-if="selectedPillar"> · Pillar {{ String(selectedPillar).padStart(spotNumberDigits, '0') }}</template></small></div>
         <div class="text-right"><span class="font-semibold">{{ new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }}</span><small>{{ new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) }}</small></div>
       </div>
-      <div class="bottom-action"><BaseButton :disabled="!store.selectedSpot || confirmingSpot" @click="confirmSpot">{{ confirmingSpot ? 'Starting session…' : 'Confirm Parking Spot' }}</BaseButton></div>
+      <div class="bottom-action">
+        <BaseButton v-if="sessionStore.session" @click="openMyParking">Go to My Parking</BaseButton>
+        <BaseButton v-else :disabled="!store.selectedSpot || confirmingSpot" @click="confirmSpot">{{ confirmingSpot ? 'Starting session…' : 'Confirm Parking Spot' }}</BaseButton>
+      </div>
     </section>
 
     <section v-else-if="isSession" class="screen-content">
