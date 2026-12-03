@@ -71,6 +71,7 @@ left) → the spot is released and the driver is back on the home screen.
 | 7 | Done (240 spots reported, 0 rejected). Added `seed:spots:watch` heartbeat after Milin's second website test (EVIDENCE B9). |
 | 8 | Done: type-check, lint (0 errors), unit tests, build; live API run 35/35 and frontend-guard contract check 15/15. Manual browser testing by Milin found two problems (EVIDENCE B8, B9), fixed and retested. |
 | 9 | Done. |
+| 4 Dec fix | Several accounts in one browser (demo with many users) all became the last account that logged in, because the login cookie is shared by every tab. Login/signup now also return the token, which the frontend keeps per tab and the API prefers over the cookie (EVIDENCE B10). Milin retested with several accounts: they stay separate. |
 
 Remaining work: recorded user/proxy feedback session; Aleksei and Pinyada contribution entries;
 checkpoint update; final status before 6 Dec.

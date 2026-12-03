@@ -170,6 +170,31 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   the integration test failed with "database parking_test does not exist" until it was recreated
   (`docker exec muic-parking-db createdb -U parking_admin parking_test`), then 40/40 passed.
 
+### B10. Different accounts in one browser stay separate (found by Milin in multi-user demo testing, 4 Dec)
+- Observation (Milin's report): "when we demo and use many accounts (like I login with many users
+  simulating when many people using the website/app) and when one user chooses a parking lot the
+  other also links to the same account and same parking lot." With several accounts logged in in
+  different tabs of one browser (real API), choosing a spot as one driver made the other tabs show
+  the same account and the same parking session.
+- Cause: the API identified the user from the `parkly_session` cookie first. A browser keeps one
+  cookie for all tabs, so each login replaced it and every tab acted as the last account that logged
+  in. Login/signup did not return `token`, so the per-tab `sessionStorage` token was never used.
+  Mock mode was not affected (its login is already per tab).
+- Expected outcome (written before the fix): a request carrying a Bearer token is identified by that
+  token even when the cookie belongs to another user; a request without a Bearer token still works
+  with the cookie; login and signup return a `token` for the same user as the cookie; session routes
+  keep acting only on the caller's own session.
+- Fix: `auth.controller.ts` returns `token` from login/signup; `authenticate.ts` prefers the Bearer
+  header over the cookie. The frontend already stored `token` per tab (`services/auth.ts`,
+  `api/client.ts`), so no frontend code changed. Contract and backend README updated.
+- Tests: `backend/tests/auth.test.ts` (token returned by login and signup; Bearer for user 7 with a
+  cookie for user 8 → user 7, user 8 never loaded; cookie alone → user 8). Mutation: putting the
+  cookie first again makes the new test fail.
+- Actual result: backend lint, 36 unit tests and build **pass**; mutation caught. Manual retest by
+  Milin (4 Dec) after the fix, logged in with several accounts at once: each account kept its own
+  user data, and one driver choosing a spot no longer gave that spot or session to the other
+  accounts — **pass**. The individual steps were not written down.
+
 ### Check summary (3 Dec, after Phase B)
 
 | Check | Command | Result |
@@ -229,6 +254,7 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 | Zone showed "Stale" right after a spot was released | See B8 | Finished sessions count as fresh information; mock follows the DB rules |
 | Used spots showed "Old data" | See B9 | Simulated sensor heartbeat (`npm run seed:spots:watch`) |
 | Some SQL tests could never fail | See B7 | Split into two statements; mutation testing |
+| Several demo accounts became the same user (4 Dec) | Logged in with many accounts to simulate many people; one driver choosing a spot made the other accounts show the same account and the same session | See B10: login returns a per-tab token that the API prefers over the shared cookie; Milin retested with several accounts and they stay separate |
 | Integration test failed: "database parking_test does not exist" | The Docker database had been recreated (`down -v`), which also deletes `parking_test` | Recreated it with `createdb`; documented in backend README |
 
 ### Phase B design decisions
@@ -291,7 +317,9 @@ _Each member writes their own entry. These are intentionally left for the member
   - **Configuration:** made the real API the default for the frontend (`frontend/.env.example`:
     `VITE_USE_MOCK=false`) and pointed `backend/.env.example` at the Docker database on port 5434.
   - **Manual testing:** tested the website as driver and operator; found the "Stale after release"
-    (B8) and "Old data on used spots" (B9) problems, then retested after the fixes.
+    (B8) and "Old data on used spots" (B9) problems, then retested after the fixes. On 4 Dec tested
+    a multi-user demo with several accounts logged in at once and found that they all became the
+    same user and shared one parking session (B10); retested after the fix and the accounts stay separate.
   - **Testing:** ran the database tests, mutation testing of the SQL rules (11/11 planted bugs caught),
     the integration test five times, a 33-step live API run, a frontend ⇄ API contract check and a
     database audit (B1–B7 above).
@@ -395,8 +423,8 @@ _Draft — update before the 6 Dec submission._
   spot reports with 10 s polling, Stale/Unknown never shown as Full (B2); parking sessions with
   conflict-safe reservation (B3), Stop, demo fee and self-confirmed demo payment, operator release
   (B4); demo data kept fresh by a simulated sensor (B5, B9); data current right after every change
-  (B8); verified end to end through the live API (B6), by mutation testing (B7) and by manual
-  browser testing (Milin, 3 Dec).
+  (B8); several accounts logged in at once stay separate (B10); verified end to end through the live
+  API (B6), by mutation testing (B7) and by manual browser testing (Milin, 3 and 4 Dec).
 - Not yet done: a recorded user/proxy walkthrough (User feedback), member entries for Aleksei and
   Pinyada, the checkpoint update.
 - What user feedback revealed: _pending_.
