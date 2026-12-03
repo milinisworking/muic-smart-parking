@@ -11,11 +11,12 @@ declare module 'express-serve-static-core' {
 
 const SESSION_COOKIE = 'parkly_session'
 
+// The per-tab Bearer token wins over the cookie: the cookie is shared by all tabs of a browser and holds
+// whoever logged in last, so preferring it would let one tab's login take over another tab's account.
 function extractToken(cookies: Record<string, string> | undefined, authorization: string | undefined): string | undefined {
-  const cookie = cookies?.[SESSION_COOKIE]
-  if (cookie) return cookie
-  const match = /^Bearer (.+)$/i.exec(authorization ?? '')
-  return match?.[1]
+  const bearer = /^Bearer (.+)$/i.exec(authorization ?? '')?.[1]
+  if (bearer) return bearer
+  return cookies?.[SESSION_COOKIE]
 }
 
 export const authenticate: RequestHandler = async (req, _res, next) => {

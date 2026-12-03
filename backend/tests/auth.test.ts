@@ -12,7 +12,7 @@ vi.mock('../src/repositories/auth.repository.js', async (importOriginal) => ({
 
 import { createApp } from '../src/app.js'
 import * as repo from '../src/repositories/auth.repository.js'
-import { issueToken } from '../src/routes/auth/auth.service.js'
+import { issueToken, verifyToken } from '../src/routes/auth/auth.service.js'
 
 const mocked = vi.mocked(repo)
 const app = createApp()
@@ -42,6 +42,22 @@ describe('auth', () => {
     expect(JSON.stringify(res.body)).not.toContain('hash')
     expect(res.headers['set-cookie']?.[0]).toMatch(/HttpOnly/i)
     expect(mocked.findUserByEmail).toHaveBeenCalledWith('driver@example.test')
+    // The body token (kept per browser tab by the frontend) identifies the same user as the cookie.
+    expect(typeof res.body.token).toBe('string')
+    expect(verifyToken(res.body.token)).toBe(7)
+  })
+
+  it('prefers the per-tab Bearer token over a cookie left by another login in the same browser', async () => {
+    mocked.findUserById.mockImplementation(async (id: number) => userRow({ user_id: id, email: `user${id}@example.test` }))
+    const res = await request(app).get('/api/auth/me')
+      .set('Cookie', `parkly_session=${issueToken(8)}`)
+      .set('Authorization', `Bearer ${issueToken(7)}`)
+    expect(res.status).toBe(200)
+    expect(res.body.user.id).toBe('7')
+    expect(mocked.findUserById).toHaveBeenCalledWith(7)
+    expect(mocked.findUserById).not.toHaveBeenCalledWith(8)
+    // Without a Bearer header the cookie still works (a fresh tab).
+    expect((await request(app).get('/api/auth/me').set('Cookie', `parkly_session=${issueToken(8)}`)).body.user.id).toBe('8')
   })
 
   it('rejects wrong passwords, unknown users, inactive users and placeholder hashes with the same 401', async () => {
@@ -86,6 +102,7 @@ describe('auth', () => {
     mocked.findUserById.mockResolvedValue(userRow())
     const ok = await request(app).post('/api/auth/signup').send({ email: 'driver@example.test', password: 'long-enough-pw', name: 'Test Driver' })
     expect(ok.status).toBe(201)
+    expect(verifyToken(ok.body.token)).toBe(7)
     expect(mocked.createDriver.mock.calls[0]![0].passwordHash).toMatch(/^\$argon2/)
   })
 

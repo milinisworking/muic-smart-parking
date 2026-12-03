@@ -60,7 +60,9 @@ Without `TEST_DATABASE_URL` the test is reported as skipped by `npm test`.
 | POST | `/sessions/current/confirm-payment` | driver | records the driver's manual declaration → `completed` |
 | POST / GET | `/operator/reports` | operator | older zone-wide count reports (kept; not used by the current UI) |
 
-Sessions are a signed JWT in an HttpOnly cookie; `Authorization: Bearer <jwt>` is also accepted.
+Login/signup set a signed JWT in an HttpOnly cookie and also return it as `token`. A request's
+`Authorization: Bearer <jwt>` wins over the cookie: the frontend keeps the token per browser tab, so
+several demo accounts can be logged in in different tabs without the last login taking over the others.
 Errors: `{ "error": { "code", "message", "fields"? } }` with 401/403/404/409/422/500.
 
 ## How the session rules reach HTTP

@@ -6,7 +6,9 @@
 > centralized in `src/services/apiAdapter.ts`.
 >
 > Backend behaviour worth knowing:
-> - Authentication is an HttpOnly cookie (`parkly_session`); login/signup do not return `token`.
+> - Login/signup set an HttpOnly cookie (`parkly_session`) **and** return the same JWT as `token`.
+>   The client keeps `token` per browser tab and sends it as `Authorization: Bearer`, which the API
+>   prefers over the cookie, so several accounts can be logged in at once in different tabs.
 > - Zone totals are **derived from per-spot reports** (`zone_spot_availability()` in
 >   `database/04_spots_sessions.sql`). `available` counts only fresh AVAILABLE spots that no
 >   session holds. `availabilityStatus` (AVAILABLE, LIMITED, FULL, STALE, UNKNOWN) is decided by
@@ -18,9 +20,10 @@
 > - Every endpoint except login/signup/logout/health requires a logged-in user.
 
 Base URL: `VITE_API_BASE_URL` (example: `http://localhost:8000/api`).
-Requests and responses use JSON. The client sends credentialed requests and
-prefers an HttpOnly session cookie. If login/signup returns `token`, the client
-uses a bearer token in `sessionStorage`.
+Requests and responses use JSON. The client sends credentialed requests. When
+login/signup returns `token`, the client stores it in `sessionStorage` (one per
+tab) and sends it as a bearer token; the API uses the bearer token before the
+shared cookie. Without a bearer token (a fresh tab) the cookie is used.
 
 ## Authentication
 
@@ -43,12 +46,13 @@ Response:
     "role": "driver",
     "licensePlate": "ABC 123",
     "carModel": "Example vehicle"
-  }
+  },
+  "token": "<jwt>"
 }
 ```
 
 The role must be either `driver` or `operator` and comes from the API response.
-An optional `token` string is accepted for bearer-token deployments.
+`token` is the same JWT as the cookie; the client keeps it per tab (see above).
 
 ### `POST /auth/signup`
 
