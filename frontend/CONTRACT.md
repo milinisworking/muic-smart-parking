@@ -62,8 +62,10 @@ login.
 
 ### `GET /auth/me`
 
-Returns either the user object directly or `{ "user": <user> }`. A 401 means
-there is no valid current session.
+Returns either the user object directly or `{ "user": <user> }`; the API returns
+`{ "user": <user>, "token": "<jwt>" }`. The client keeps `token` for the tab, so a tab opened
+after login (identified by the shared cookie at first) stays that user even if another tab
+later logs in as someone else. A 401 means there is no valid current session.
 
 ### `PATCH /auth/me`
 
@@ -194,7 +196,8 @@ Any logged-in user. Polled every 10 s while the spot map is visible.
 wins over any report), `stale` (latest information older than 10 min) or `unknown` (no
 information). A spot whose session just finished (driver paid, or operator released it) is
 `available` immediately. Only `available` can be chosen. `heldByYou` is true only for the caller's own
-session; other drivers are never identified. 404 for an unknown zone.
+session; other drivers are never identified. 404 for an unknown zone. The map shows an
+`in_session` spot as "Reserved" when `heldByYou` is true and as "Occupied" otherwise.
 
 ## Operator spot reports
 

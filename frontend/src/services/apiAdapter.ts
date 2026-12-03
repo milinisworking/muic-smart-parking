@@ -107,6 +107,12 @@ export const apiAdapter = {
     const data: unknown = await apiRequest({ method: 'post', url: API_PATHS.signup, data: input })
     return requireAuthResult(data)
   },
+  // Like me(), plus the token the API returns, so a tab restored from the shared cookie can keep its own token.
+  async restoreSession(): Promise<AuthResult> {
+    if (USE_MOCK) return { user: await (await mockMode()).mockMe() }
+    const data: unknown = await apiRequest({ method: 'get', url: API_PATHS.me })
+    return isAuthResult(data) ? data : { user: requireUser(data) }
+  },
   async me(): Promise<ApiUser> {
     if (USE_MOCK) return (await mockMode()).mockMe()
     const data: unknown = await apiRequest({ method: 'get', url: API_PATHS.me })
