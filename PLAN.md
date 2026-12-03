@@ -77,5 +77,15 @@ left) → the spot is released and the driver is back on the home screen.
 | 4 Dec spot map | Decided by Milin after manual testing: on the spot map the driver's own held spot reads "Reserved" and a spot held by another driver reads "Occupied" (before: "Yours" / "Reserved"). With an open session, the home button opens the spot map at the driver's reserved spot instead of My Parking; there no other spot can be chosen (one session per driver) and a button leads to My Parking to stop and pay (EVIDENCE B13). |
 | 4 Dec tab identity | Milin's B13 test showed a newly opened tab still followed the shared cookie (whoever logged in last). `GET /auth/me` now also returns the token, which the tab keeps, so every tab stays the account it opened with (EVIDENCE B14). |
 
-Remaining work: recorded user/proxy feedback session; Aleksei and Pinyada contribution entries;
-checkpoint update; final status before 6 Dec.
+### 4 Dec verification follow-up
+
+- Add focused Vue component tests for the active-session spot map and the home button, using a DOM
+  test environment. Keep the existing server-authoritative session and reservation behaviour.
+- Investigate the E46 test's clean-database assumption in an isolated database, without modifying
+  the development database. Record the expected outcome and observed result in EVIDENCE.md.
+- Add a separate read-only selected-zone map action for drivers with an unfinished session, while
+  retaining the reserved-spot and payment shortcuts and the one-session rule. Test the cross-zone
+  path and the existing shortcuts later, including a real-API browser walkthrough.
+
+Remaining work: recorded user/proxy feedback session; Pinyada's contribution entry; checkpoint
+update; final status before 6 Dec.

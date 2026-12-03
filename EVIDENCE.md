@@ -54,7 +54,7 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   the session started closes it as `OPERATOR_RELEASED` with operator, time and report recorded; one
   observed _before_ or _exactly at_ the start does not; a rejected Available report (unauthorised or
   out-of-order) changes no session at all; Stop fixes the fee (1 h = ฿20, 1 h 1 s = ฿40, a stop time
-  before the start is clamped to the minimum fee; fee rule changed on 4 Dec, see B11) and pressing Stop twice keeps the first stop time;
+  before the start is clamped to the start and costs ฿0 under the 4 Dec rule; see B11) and pressing Stop twice keeps the first stop time;
   operator release of a payment-pending session keeps the driver's fee; payment cannot be confirmed
   before Stop; driver confirmation records `DRIVER_SELF_CONFIRMED` and the declaration time; sessions
   cannot be deleted, restarted after Stop, or changed after completion; a spot keeps the history of
@@ -80,10 +80,10 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   (wrong zone, 1 h old, 1 h ahead) change nothing → 422 for A-31 and for section L1 in Physics →
   403/401/404 access checks → report log filters.
 - Actual result: **33/33 live checks pass** (35/35 after B8 added two checks).
-- Contract check: every live response (login, me, zones, zone detail, spot inventory, accepted and
-  rejected spot reports, report log, all four session endpoints, error envelope) was validated with the
-  frontend's own guards in `frontend/src/api/types.ts`: **15/15 pass**, so the frontend will not reject
-  any real response as invalid.
+- Contract check: every live response in this run (login, me, zones, zone detail, spot inventory,
+  accepted and rejected spot reports, report log, all four session endpoints, error envelope) was
+  validated with the frontend's own guards in `frontend/src/api/types.ts`: **15/15 pass**. This
+  covers the responses tested, not every possible real response.
 - Database audit after the run: 0 drivers or spots with more than one open session; 0 releases without
   an operator report; 0 releases by a report observed before the start, by a rejected report or by an
   Occupied report; 0 sessions started on a spot that was not Available; zone totals match the spot map.
@@ -94,7 +94,7 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
 
 ### B7. Do the database tests actually catch mistakes? (mutation testing)
 
-- Method: nine deliberate bugs were planted one at a time in a copy of `04_spots_sessions.sql`, each
+- Method: eleven deliberate bugs were planted one at a time in a copy of `04_spots_sessions.sql`, each
   loaded into a throwaway database, and both spot/session test files were run against it.
 
 | Planted bug                                                   | Caught by |
@@ -230,6 +230,14 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
 - Note: 05 was also applied to the dev database `parking`. There, `test_spots_edge_cases.sql` stops
   at E46 (seed:spots coverage), which passes on a clean database. This looks like leftover dev data
   rather than the fee change, but it has not been investigated.
+- E46 investigation (expected before the check): on a clean database the suite should pass; with an
+  existing open session on a seeded spot, the demo generator should skip that held spot, so E46's
+  fixed expectation of 250 accepted reports may fail even when the generator behaves correctly.
+- E46 investigation result (4 Dec): on a disposable database initialized from 01–05, the edge-case
+  suite passed. After creating an active session on ADT L1-001, the same suite failed at E46 as
+  expected; the session was still open afterward. The temporary database was removed. This
+  reproduces one way the fixed-count test can fail on a populated database, but does not establish
+  why the earlier dev-database run failed. Run this suite against a clean, isolated database.
 - Manual check in the browser by Milin (4 Dec) around the 5-minute mark (Stop within 5 minutes
   shows ฿0, after 5 minutes ฿20): **pass**.
 
@@ -316,6 +324,23 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   separate and "the reserve and occupied works perfectly" — **pass**. The individual steps were not
   written down.
 
+### Cross-zone map with an unfinished session (4 Dec)
+
+- Observation: with a Physics session open, selecting Adithayathon on the zone screen still offered
+  only the reserved-spot shortcut, which returned to the Physics map. Reproduced through the real
+  API using a disposable database.
+- Expected outcome (written before the change and tests): an unfinished session allows a driver to
+  open the selected zone's map without selecting or reserving another spot. The reserved-spot and
+  payment shortcuts remain available, and a driver without a session can still select a spot.
+- Checks (4 Dec): frontend type-check and `git diff --check` passed; the reservation screen tests
+  passed (5/5), the full frontend suite passed (47/47), and the production build passed.
+- Real-API browser check: in a disposable database with fresh simulated reports, Napat reserved PHY
+  A-01, selected Adithayathon and opened its view-only map. Section and page navigation worked;
+  available spots were disabled, and the reserved-spot shortcut returned to PHY A-01. With payment
+  pending, the selected map remained view-only and its payment shortcut opened Payment. After
+  self-confirming the demo payment, a spot could be selected again. The database had one completed
+  test session; the temporary database was removed. No transfer was verified.
+
 ### Real-API demo-data browser walkthrough (4 Dec)
 
 - Purpose and expected outcome: verify the actual website against the backend and PostgreSQL, not
@@ -392,6 +417,23 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   rejected as unauthorised and appeared under both All and Rejected. A separate database query
   before and after the report showed L1-001 remained AVAILABLE. After more than one heartbeat
   interval, the rejected report remained visible under All.
+
+### Reservation-screen test follow-up (4 Dec)
+
+- Expected before the tests: with an active session, the home button opens the held spot's zone,
+  section and page; the holder sees Reserved, another held spot appears Occupied, available spots
+  cannot be selected, and Go to My Parking leads to the session. With payment pending, the home
+  button opens payment. With no session, selecting an available spot still works.
+- Component tests in `frontend/src/views/Screens.test.ts` use a jsdom environment and mocked store
+  loads, not a live API. All three pass: the reserved spot's section and page are shown, selection is
+  disabled while a session is open, payment-pending goes to payment, and an available spot remains
+  selectable without a session. Removing the active-session selection guard made the first test
+  fail; restoring it made all three pass.
+- Dependency audit after installing the test environment: `npm audit` reported 4 development
+  dependency advisories (3 moderate, 1 critical); `npm audit --omit=dev` reported none. The critical
+  advisory concerns `cross-spawn` on Windows. The existing lockfile already contained the same
+  `cross-spawn` and `minimatch` versions; exploitability was not independently assessed, and
+  dependency remediation remains a separate follow-up.
 
 ### Check summary (3 Dec, after Phase B)
 
@@ -471,8 +513,9 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
   became wrong (and could be rejected as out-of-order) if the page was left open.
 - **E7. Payment wording:** "Session complete — you confirmed the demo payment", never "payment
   successful"; the DB column is `payment_declared_at`.
-- **E8. Session state only on the server:** no browser storage outside mock mode, so a reload, another
-  device, or an operator release is always reflected.
+- **E8. Parking-session state is authoritative on the server:** a reload, another device, or an
+  operator release is reflected by reading the API. Authentication tokens are stored per tab outside
+  mock mode (B10 and B14).
 
 ### Phase A decisions (backend, kept from the earlier record)
 
@@ -491,7 +534,9 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 - **Contract gaps G1–G7:** numeric `available` with `observedAt: null` for Unknown; source always
   `manual` for operator input; signup creates a `DRIVER`/`STUDENT` with optional vehicle (`Unknown`
   province/make/colour); history = own + assigned zones (ADMIN all); `PATCH /auth/me` for name and
-  vehicle; optional `observedAt`; string ids. Open items: G3–G5 still to be confirmed by the team.
+  vehicle; optional `observedAt`; string ids. Open items for team confirmation: G3 (signup defaults),
+  G4 (operator history scope), and G5 (profile fields). See `frontend/OPEN_QUESTIONS.md` for the
+  history and profile questions.
 - **Environment:** DB on host port 5434 on the dev PC (5432/5433 taken by local PostgreSQL);
   `docker-compose.yml` reads `${DB_PORT:-5432}`.
 
@@ -590,7 +635,8 @@ _Each member writes their own entry. These are intentionally left for the member
 
 ## AI use
 
-- Tools used: Claude Code (Claude Opus 5.5) on 3 Dec; _other tools used earlier: to fill in_.
+- Tools used: Claude Code (Claude Opus 5.5) on 3 Dec; Copilot in VS Code on 4 Dec; _other tools used
+  earlier: to fill in_.
 - How they helped (3 Dec): reviewed the whole repository and ran all available checks; found the
   broken operator → driver path, the scope conflict and the freshness boundary mismatch; following
   the team's written specification, drafted `database/04_spots_sessions.sql`, its SQL tests, the
