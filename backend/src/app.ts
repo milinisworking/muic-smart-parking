@@ -5,6 +5,8 @@ import { getEnv } from './config/env.js'
 import { errorHandler, notFound } from './middleware/errorHandler.js'
 import { authRouter } from './routes/auth/auth.routes.js'
 import { reportsRouter } from './routes/operatorReports/reports.routes.js'
+import { spotReportsRouter } from './routes/operatorReports/spotReports.routes.js'
+import { sessionsRouter } from './routes/sessions/sessions.routes.js'
 import { zonesRouter } from './routes/zones/zones.routes.js'
 
 export function createApp(): Express {
@@ -20,6 +22,8 @@ export function createApp(): Express {
   app.use('/api/auth', authRouter)
   app.use('/api/zones', zonesRouter)
   app.use('/api/operator/reports', reportsRouter)
+  app.use('/api/operator/spot-reports', spotReportsRouter)
+  app.use('/api/sessions', sessionsRouter)
 
   app.use(notFound)
   app.use(errorHandler)
