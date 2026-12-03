@@ -132,6 +132,22 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   immediately" and "zone list right after payment is current, not STALE"; mutation M10.
 - Actual result: **pass** (SQL 31 + 59 + 58; frontend 27; backend 40; live 35/35; contract 15/15;
   mutation 10/10).
+- **4 Dec verification rerun (no application-code changes):** The frontend B8 regression test
+  (`cd frontend; npm test -- src/mock/api.flow.test.ts`) passed 4/4. The full
+  `database/tests/test_spots_sessions.sql` (59 checks) and `database/tests/test_spots_edge_cases.sql`
+  (64 checks) both reported `ALL TESTS PASSED` against a temporary database initialized from
+  `database/01_schema.sql` through `database/04_spots_sessions.sql`.
+- Real-API B8 scenario on that isolated database: an operator submitted PHY A-07 as Available with
+  an observation time 9 min 59 sec before submission; a driver started a session, waited 3 seconds,
+  stopped it and confirmed the demo payment. The API then returned A-07 as `available`; the PHY zone
+  returned `LIMITED`, `available: 1`, `stale: 0`, `unknown: 89`. This verifies the spot remains
+  available and the zone is not STALE after completion, even after the preceding report ages past
+  the 10-minute threshold.
+- Environment issue: the existing Docker `parking` database volume was older than the current SQL
+  files; the first test attempt against it failed with `type "spot_report_status" does not exist`.
+  No B8 assertion ran against that stale schema. To avoid changing or wiping existing data, the
+  verification used a separate temporary database and role, both removed after the run; the
+  container was stopped. The existing `parking` database was left untouched.
 
 ### B9. Spots used in earlier tests must not show "Old data" (found by Milin, 3 Dec)
 - Observation: Physics A-02 and A-03, used earlier by two driver accounts, showed "Old data" while
@@ -312,11 +328,27 @@ _Each member writes their own entry. These are intentionally left for the member
   their regression tests); "Problems faced" table.
 
 ### Aleksei Petukhov
-- My technical contribution: _to fill in_
-- References: _commits / files_
-- What I inspected: _to fill in_
-- My decision and reason: _to fill in_
-- Supporting evidence: _to fill in_
+- My technical contribution:
+  - Built the initial Express/TypeScript backend for authentication, zone availability, and
+    operator zone-count reports: signup/login/logout/profile routes, `GET /zones`, and
+    `POST/GET /operator/reports`.
+  - Added the backend wiring and supporting middleware, PostgreSQL repositories, Zod schemas,
+    and unit tests for authentication, zones, and reports.
+- References: commit `5b73306` (`backend: add auth, zones and operator report API`);
+  `backend/src/app.ts`; `backend/src/routes/{auth,zones,operatorReports}/`;
+  `backend/src/repositories/{auth,reports,zones}.repository.ts`;
+  `backend/tests/{auth,reports,zones}.test.ts`.
+- What I inspected: I followed the request flow from routes through controllers and services to
+  parameterized repository queries, and checked that authentication/role handling and API
+  responses matched the intended frontend contract.
+- My decision and reason: I implemented the team's decision to keep report validation and
+  availability rules in PostgreSQL, with the API returning the database's result instead of
+  duplicating those business rules in TypeScript. This keeps the driver-facing status consistent
+  with the stored report and preserves rejected reports for the operator audit log.
+- Supporting evidence: Phase A checks record backend lint, build and tests passing (14/14), plus
+  a live API smoke test covering authentication, zones, accepted/rejected reports, history filters,
+  and access/error responses. The backend unit tests are in
+  `backend/tests/{auth,reports,zones}.test.ts`.
 
 ### Pinyada Suthisopha-aphorn
 - My technical contribution: _to fill in_
