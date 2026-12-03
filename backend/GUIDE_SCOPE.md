@@ -7,18 +7,18 @@ report individual spot status; drivers see the latest status and can reserve an
 available spot. This is a demo: **do not build sensor integration or real payment
 verification.**
 
-## Scope alignment required
+## Scope alignment (done 2026-12-03)
 
-This guide describes the intended expanded backend scope: per-spot reporting,
-driver reservations and parking sessions, operator completion, and manual
-demo-payment self-confirmation. The current `PLAN.md`, root `README.md`, and
-`AGENTS.md` still describe the earlier auth/zones/zone-wide-report-only scope
-and say reservation/session/payment are out of scope. `PLAN.md` also contains
-status and phase notes from the earlier implementation. Update those documents
-to match this guide before assigning or starting the next backend phase;
-otherwise different teammates may follow conflicting requirements. Update
-`frontend/CONTRACT.md` once the expanded endpoints and payload shapes are
-agreed.
+The team chose this expanded scope on 2026-12-03. It is implemented in
+`database/04_spots_sessions.sql`, the backend spot-report and session endpoints, and the
+frontend screens; `README.md`, `AGENTS.md`, `PLAN.md`, `EVIDENCE.md` and
+`frontend/CONTRACT.md` were updated to match. Decisions taken while implementing it:
+
+- Reserving and starting are one step: confirming a spot creates an ACTIVE session.
+- An operator Available report closes a session only if it was observed after the
+  session started.
+- Zone totals come from spot reports (`zone_spot_availability`); zone-wide count reports
+  remain in the database but are no longer used by the UI.
 
 ## Parking layout
 
@@ -131,9 +131,10 @@ after a timeout.
 
 ## Already implemented
 
-Authentication, `GET /zones`, zone detail, and `POST`/`GET /operator/reports`
-for **zone-wide available counts** exist. The existing operator reports API
-does not represent individual spot status; do not overload it for that purpose.
+Authentication, zones (totals from spot reports), `GET /zones/:id/spots`,
+`POST/GET /operator/spot-reports`, `GET /sessions/current`, `POST /sessions`,
+`POST /sessions/current/stop`, `POST /sessions/current/confirm-payment`, and the older
+zone-wide `POST/GET /operator/reports`. See `frontend/CONTRACT.md`.
 
 ## Out of scope
 

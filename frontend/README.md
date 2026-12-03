@@ -15,9 +15,9 @@ Open [http://localhost:3000](http://localhost:3000). The app is designed as a
 
 ## API configuration
 
-Copy `.env.example` to `.env`. Mock mode is enabled by default. To use the
-backend in `../backend` (see its README), set `VITE_USE_MOCK=false` and
-`VITE_API_BASE_URL=http://localhost:8000/api`. The backend implements the
+Copy `.env.example` to `.env`. It uses the backend in `../backend` by default
+(`VITE_USE_MOCK=false`, `VITE_API_BASE_URL=http://localhost:8000/api`; see the
+backend README to run it). Set `VITE_USE_MOCK=true` for the browser-only mock. The backend implements the
 contract in [CONTRACT.md](./CONTRACT.md).
 
 ```bash
@@ -29,9 +29,8 @@ The environment variables are:
 | Variable | Purpose | Default |
 |---|---|---|
 | `VITE_API_BASE_URL` | Backend API base URL | `http://localhost:8000/api` |
-| `VITE_USE_MOCK` | Use browser-only development fixtures | `true` |
+| `VITE_USE_MOCK` | Use browser-only development fixtures | `false` |
 | `VITE_FRESHNESS_THRESHOLD_MIN` | Fallback freshness threshold when the API omits one | `10` |
-| `VITE_FEATURE_RESERVATION` | Reservation/session/payment feature switch | `false` |
 
 For staging, set `VITE_API_BASE_URL` to the staging API root and keep
 `VITE_USE_MOCK=false`. The API must allow credentialed requests from this
@@ -48,12 +47,16 @@ exact email/password pair receives the operator role. These demo credentials
 are checked only by frontend mock code and are not secure authentication.
 No real authentication, reservation, or payment is performed.
 
-Reservation/session/payment routes remain unavailable unless explicitly
-enabled in mock mode; they are not part of the confirmed backend API contract.
-Do not enable the feature for a real deployment until backend endpoints exist.
-The payment screen uses a fixed image at `public/payment-qr.png`. Place the
-approved QR image at that path; until then the page shows an image placeholder.
-Payment confirmation is manual for the demo and does not verify a bank transfer.
+Mock mode imitates the spot, session and payment endpoints in browser storage so the
+screens can be tried without a backend. In mock mode, spots nobody has reported follow
+a simulated always-current baseline. Like the real backend with `npm run seed:spots:watch`
+running, a simulated sensor keeps every spot's latest state current, so mock data never goes
+stale (demonstrate Stale with the real API). Zone totals are derived from the spots exactly as
+the database does; with the real API every spot comes from database spot reports. Screens
+refresh every 10 s, immediately when the window regains focus, and (mock mode) immediately
+when another tab changes the demo data.
+The payment screen uses a fixed image at `public/payment-qr.png`. Payment confirmation
+is a manual demo declaration and never verifies a bank transfer or an amount.
 
 The demo spot map follows the database spot codes: Adithayathon levels `L1-L3`
 have 50 spaces each (`L1-001` through `L3-050`), while Physics rows `A-C` have
@@ -61,11 +64,10 @@ have 50 spaces each (`L1-001` through `L3-050`), while Physics rows `A-C` have
 five on either side of the lane. Pillar numbers advance by pair with each group
 (1/2, 3/4, and so on), padded to match the spot-code width. The operator can
 report a building, floor or row, spot number, and whether that spot is
-available. These per-spot reports are saved in browser storage in mock mode
-and affect the mock spot map. The current backend API only accepts zone-wide
-availability counts, so it does not support per-spot reports yet. Without mock
-mode, the form explains this and does not send an individual spot report to
-the zone-total endpoint.
+available. With the real API these reports are stored in PostgreSQL
+(`POST /operator/spot-reports`); drivers see them on the spot map, which polls
+every 10 seconds while visible. An Available report for a spot in use closes that
+driver's session (the operator confirms the car has left).
 
 ## API docs and backend
 
@@ -77,5 +79,4 @@ login does not exist; use `npm run seed:demo` in the backend and a seeded
 account such as `somchai.boo@muic-parking.mock` / `demo-pass-123`, or sign up.
 
 See [WORKFLOW.md](./WORKFLOW.md) for the screen-by-screen driver and operator
-flows, navigation, and backend behavior needed before enabling mock-only
-spot/session features with a real API.
+flows, navigation, and backend behavior.

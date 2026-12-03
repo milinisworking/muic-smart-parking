@@ -1,120 +1,371 @@
-# EVIDENCE.md — Backend decision history
+# Development evidence
 
-Evidence for the presentation and defence of the backend of MUIC Smart Parking
-Locator (Team T04). Each decision lists the context, the options, the choice,
-the reason, and where to verify it in the repo. Items marked **OPEN** still need
-team confirmation.
+Records what we actually checked and decided for the MUIC Smart Parking Locator (Team T04).
+Results marked **PENDING** have not been run yet; nothing below is a predicted result.
 
-## 1. Timeline
+## Behaviour checks
 
-| Step | What happened | Evidence |
+Expected outcomes for Phase B were taken from `backend/GUIDE_SCOPE.md`, `frontend/WORKFLOW.md` and the
+team's instructions of 3 Dec (e.g. "two drivers reserving the same spot at the same time: exactly one
+wins"), and written into the test names before the tests were run. All database runs below used
+PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `database/01–04_*.sql`.
+
+### B1. Spot report validation (normal, rejected, boundary)
+- Behaviour: only an active operator assigned to the zone (or an admin) can report a spot; future and
+  out-of-order reports are rejected and kept for audit; rejected reports never change what drivers see.
+- Expected outcome: assigned operator → `ACCEPTED`; driver, unassigned operator, deactivated operator,
+  SYSTEM account outside its zone → `REJECTED_UNAUTHORISED`; admin → accepted in any zone; exactly
+  2 min ahead → accepted, 2 min 1 s ahead → `REJECTED_FUTURE_TIMESTAMP`; older or same-time
+  observation → `REJECTED_OUT_OF_ORDER` and the spot still shows the newer report; reports cannot be
+  edited or deleted.
+- Test: `database/tests/test_spots_sessions.sql` 03–10, 46; `database/tests/test_spots_edge_cases.sql`
+  E01–E05, E24; `backend/tests/spotReports.test.ts`; live API checks (below).
+- Actual result: **pass** (SQL, 7/7 unit tests, live API).
+
+### B2. Freshness and Stale/Unknown never shown as Full (boundary, controlled clock)
+- Expected outcome: a spot report exactly 10:00 old is fresh, 10:01 old is STALE; a never-reported
+  spot is UNKNOWN; a zone is FULL only when every spot is fresh and none is free; no free spot plus
+  some never-reported spots → UNKNOWN; plus some old spots → STALE; the threshold comes from
+  `system_setting`; a fresh database starts UNKNOWN, not FULL. The frontend shows the server's status
+  and "–" instead of a count for Stale/Unknown.
+- Test: SQL 01–02, 11–20, E35–E36, E40, E45, E49; `backend/tests/zones.test.ts`;
+  `frontend/src/services/freshness.test.ts`.
+- Actual result: **pass**.
+- Correction found on 3 Dec: the old frontend rule treated a report as stale only after 11 whole
+  minutes (`floor(minutes) > 10`), while the DB says stale after 10:00. Between 10:00 and 11:00 the
+  two disagreed. Fixed by using the DB status and aligning the fallback; rerun: tests pass.
+
+### B3. One session per spot and per driver, including simultaneous requests (interaction)
+- Expected outcome: a second driver cannot take a held spot (409 `SPOT_TAKEN`); a driver with an
+  unfinished session cannot start another (409 `SESSION_EXISTS`); OCCUPIED, STALE, UNKNOWN and inactive
+  spots cannot be chosen; the unique index blocks a second session even if the function is bypassed;
+  **two drivers reserving the same spot at the same time → exactly one 201 and one 409, and exactly
+  one open session in the database**; 20 drivers at once → 1 session, 19 × `SPOT_TAKEN`.
+- Test: SQL 22–31, E26–E28, E37–E38; `backend/tests/sessions.test.ts`;
+  `backend/tests/sessions.integration.test.ts` (real concurrent HTTP requests against a `parking_test` database).
+- Actual result: **pass**. Integration test 5/5, repeated 5 times in a row with the same result.
+
+### B4. Session lifecycle and operator release
+- Expected outcome: an Occupied report does not end a session; an Available report observed *after*
+  the session started closes it as `OPERATOR_RELEASED` with operator, time and report recorded; one
+  observed *before* or *exactly at* the start does not; a rejected Available report (unauthorised or
+  out-of-order) changes no session at all; Stop fixes the fee (1 h = ฿20, 1 h 1 s = ฿40, a stop time
+  before the start is clamped to the minimum fee) and pressing Stop twice keeps the first stop time;
+  operator release of a payment-pending session keeps the driver's fee; payment cannot be confirmed
+  before Stop; driver confirmation records `DRIVER_SELF_CONFIRMED` and the declaration time; sessions
+  cannot be deleted, restarted after Stop, or changed after completion; a spot keeps the history of
+  consecutive sessions; the driver app returns to the zone list when an operator closed the session.
+- Test: SQL 32–48, E06–E25, E30–E32; `backend/tests/sessions.test.ts`; integration tests 3–5;
+  `frontend/src/stores/session.test.ts`; live API checks.
+- Actual result: **pass**.
+
+### B5. Demo data never releases a held spot
+- Expected outcome: `simulate_spot_reports` (`npm run seed:spots`) gives free spots fresh simulated
+  reports, skips spots held by a session, and its data goes stale after 10 minutes.
+- Test: SQL 49–51, E46–E50; `npm run seed:spots` on the dev database.
+- Actual result: **pass**; the script reported "ADT: 150 accepted, PHY: 90 accepted, 0 rejected".
+
+### B6. Live API end-to-end run (real backend + seeded database)
+- Steps (scripted HTTP calls as operator `wanchai.tho`, operator `somchai.boo` and two drivers):
+  operator reports PHY A-07 Available → driver sees it → driver takes it → second driver 409 → same
+  driver cannot take A-08 → only the holder sees "yours" → zone totals equal the map counts →
+  Occupied report keeps the session → confirm before Stop 409 → Stop ฿20 → confirm → no session →
+  A-07 now Occupied so 409 → operator Available releases a new session → rejected reports
+  (wrong zone, 1 h old, 1 h ahead) change nothing → 422 for A-31 and for section L1 in Physics →
+  403/401/404 access checks → report log filters.
+- Actual result: **33/33 live checks pass** (35/35 after B8 added two checks).
+- Contract check: every live response (login, me, zones, zone detail, spot inventory, accepted and
+  rejected spot reports, report log, all four session endpoints, error envelope) was validated with the
+  frontend's own guards in `frontend/src/api/types.ts`: **15/15 pass**, so the frontend will not reject
+  any real response as invalid.
+- Database audit after the run: 0 drivers or spots with more than one open session; 0 releases without
+  an operator report; 0 releases by a report observed before the start, by a rejected report or by an
+  Occupied report; 0 sessions started on a spot that was not Available; zone totals match the spot map.
+- Manual browser testing by Milin Amornruttanadecha (3 Dec), with driver and operator accounts: first in
+  mock mode, which revealed B8 and B9; after those fixes Milin switched the website to the real API
+  (`VITE_USE_MOCK=false`), retested and found no further problems. The individual steps were not
+  written down; a recorded walkthrough with a user/proxy is still planned (see User feedback).
+
+### B7. Do the database tests actually catch mistakes? (mutation testing)
+- Method: nine deliberate bugs were planted one at a time in a copy of `04_spots_sessions.sql`, each
+  loaded into a throwaway database, and both spot/session test files were run against it.
+
+| Planted bug | Caught by |
+|---|---|
+| Release also when observed exactly at the start (`<` → `<=`) | E11b |
+| Zone FULL even when some spots were never reported | 02, E40 |
+| Same-time report accepted (`<=` → `<` in out-of-order check) | 09 |
+| Unique index on open sessions per spot removed | 31 |
+| Exactly 10:00 old counted as stale (`>` → `>=`) | 11 |
+| Stale/Unknown spots reservable | 24 |
+| Occupied report releases the session | 32b, E09b |
+| Rejected report releases the session | E07b |
+| Session no longer wins over a report | 27, E07b |
+| A finished session no longer counts as fresh information (B8) | 43b, E32 |
+| Heartbeat also re-confirms spots held by a session (B9) | E55 |
+
+- Actual result: **11/11 caught**.
+- Correction found while doing this: some checks combined "do X" and "nothing changed" in one SQL
+  statement. One statement reads a single snapshot, so the "nothing changed" part could not see what X
+  did — those checks (old 32, 37, E07, E09) would have passed even with a bug. Every such check was
+  split into two statements (32a/b, 37a/b, E07a/b, E09a/b, …). The "rejected report releases the
+  session" bug is only caught because of this fix.
+
+### B8. Data is current right after every change (found by Milin testing the website, 3 Dec)
+- Observation: as a driver, took a spot; as an operator, reported that spot Available. The driver
+  app returned to the zone list (intended), but the zone showed **"Stale — Information is out of
+  date"** instead of the current availability.
+- Cause: (1) the website was running in mock mode (`VITE_USE_MOCK=true`), where the mock zone counts
+  were saved once in browser storage with a fixed time, so after 10 minutes every zone turned Stale
+  and reports/sessions never changed the counts; (2) in the database, a spot freed by a finished
+  session fell back to its last operator report, which could be older than 10 minutes, so a spot the
+  driver had just left showed as stale.
+- Expected outcome (written before the fix): right after a session ends — driver payment or operator
+  release — the spot is fresh Available and the zone total includes it; every report changes the
+  zone total at once; data still goes stale when nothing new happens for 10 minutes.
+- Fix: `spot_inventory` now treats the moment a session finished as the newest information for that
+  spot (free at that moment); the mock API derives zones from spots exactly like the database and its
+  unreported spots follow an always-current simulated baseline; screens also refresh immediately on
+  window focus and (mock mode) when another tab changes the data.
+- Tests: SQL 43b–43f, E32, E32b; `frontend/src/mock/api.flow.test.ts` (the exact scenario, payment,
+  report counts, 10-minute ageing); live API checks "after the driver pays, A-07 is available
+  immediately" and "zone list right after payment is current, not STALE"; mutation M10.
+- Actual result: **pass** (SQL 31 + 59 + 58; frontend 27; backend 40; live 35/35; contract 15/15;
+  mutation 10/10).
+
+### B9. Spots used in earlier tests must not show "Old data" (found by Milin, 3 Dec)
+- Observation: Physics A-02 and A-03, used earlier by two driver accounts, showed "Old data" while
+  every other spot looked current (mock mode).
+- Cause: untouched mock spots followed an always-current simulated baseline, but spots touched by a
+  session or report kept their original time and turned stale after 10 minutes — two kinds of spots
+  aged differently. With the real backend, all `seed:spots` data likewise turned stale 10 minutes
+  after seeding, so any test longer than 10 minutes showed "Old data" everywhere.
+- Expected outcome (written before the fix): every spot is equally current while the simulated feed
+  runs; its state never changes because of the feed; spots held by a session are never touched;
+  spots with no information stay Unknown; without the feed, data still turns Stale after 10 minutes.
+- Fix: `refresh_spot_reports()` + `npm run seed:spots:watch` (simulated sensor heartbeat every 60 s
+  for the real backend); in mock mode the same simulated feed keeps every spot's latest state current.
+- Tests: SQL E51–E56; `frontend/src/mock/api.flow.test.ts` (A-02 and A-03 used by two accounts, then
+  45 minutes later: available, not stale); 13-second watch run against the Docker database (two
+  heartbeats, 240 accepted each, 0 rejected, both zones AVAILABLE, 0 stale); mutation M11 (heartbeat
+  touching a held spot).
+- Actual result: **pass** (SQL 31 + 59 + 64; frontend 27; backend 40; mutation 11/11).
+- Note: the Docker database had been recreated during testing, which also removed `parking_test`;
+  the integration test failed with "database parking_test does not exist" until it was recreated
+  (`docker exec muic-parking-db createdb -U parking_admin parking_test`), then 40/40 passed.
+
+### Check summary (3 Dec, after Phase B)
+
+| Check | Command | Result |
 |---|---|---|
-| 1 | Analysed README, frontend contract, DB schema and rules; wrote the plan | `PLAN.md` (gap table, phases, risks), `AGENTS.md` |
-| 2 | Aligned plan to the README's mandatory backend file layout and Git workflow | `README.md` "Backend file plan", "How we work with Git"; `PLAN.md` §structure |
-| 3 | Saved a checkpoint copy of the project before writing code | Session folder `files\checkpoint-before-backend` (58 files) |
-| 4 | Implemented auth, zones, operator reports with 14 mocked tests | `backend/src/**`, `backend/tests/*.test.ts` |
-| 5 | Started the DB in Docker; smoke-tested every endpoint against seeded data | `docker-compose.yml`, `backend/README.md` |
-| 6 | Integrated with the frontend in real mode; verified in a browser | `frontend/.env.example`, `frontend/CONTRACT.md` |
-| 7 | Added the demo-password script; tested out-of-order, admin and system-account cases live | `backend/src/db/seedDemoPasswords.ts` |
-| 8 | Updated READMEs and contract docs | `README.md`, `backend/README.md`, `frontend/*.md` |
+| Zone-count rules | `database/tests/test_data_rules.sql` | 31 PASS |
+| Spot/session rules | `database/tests/test_spots_sessions.sql` | 59 PASS |
+| Spot/session edge cases | `database/tests/test_spots_edge_cases.sql` | 64 PASS |
+| Mutation testing of `04_spots_sessions.sql` | 11 planted bugs | 11 caught |
+| Backend type-check | `cd backend && npm run lint` | pass |
+| Backend tests (unit + real-DB integration) | `cd backend && npm test` with `TEST_DATABASE_URL` set | 40 passed (35 unit + 5 integration) |
+| Integration repeated | `npm run test:integration` × 5 | 5/5 runs pass |
+| Live API end-to-end | scripted HTTP run (B6, B8) | 35/35 pass |
+| Frontend ⇄ API contract | live responses through frontend guards | 15/15 pass |
+| Frontend type-check / tests / build | `npm run type-check`, `npm test`, `npm run build` | pass; 27 tests |
+| Frontend lint | `npm run lint` | 0 errors, 525 warnings (template formatting style; 506 before this change) |
 
-## 2. Architecture decisions
+Environment note: Docker Hub refused to download `postgres:16` on the dev PC (401 Unauthorized from
+Docker Desktop's sign-in). The identical official image was pulled from the AWS public mirror
+(`public.ecr.aws/docker/library/postgres:16`) and tagged `postgres:16`; `docker-compose.yml` is unchanged.
 
-### D1. Three tiers: browser → API → PostgreSQL
-- **Why:** the README's workflow plan forbids the frontend from touching the DB.
-- **Evidence:** `README.md` "Workflow plan"; the frontend only calls `/api`.
-
-### D2. Follow the README's backend file plan exactly
-- **Options:** free-form structure vs. the README layout.
-- **Choice:** routes (routes/controller/service), repositories, schemas, middleware, config, db, tests as listed.
-- **Why:** the user said to stick to the README guideline; teammates expect that layout.
-- **Evidence:** `README.md` layout tree equals `backend/src/` and `backend/tests/`.
-
-### D3. Express + TypeScript (default, not mandated)
-- **Why:** matches the README `.ts` file names and the TypeScript frontend; small, well-known stack.
-- **Libraries:** `zod` (validation), `pg` (parameterised SQL), `argon2` (passwords), `jsonwebtoken`, `vitest` + `supertest`.
-
-### D4. Business rules stay in the database
-- **Options:** re-implement validation in the API vs. rely on the DB trigger.
-- **Choice:** the API inserts into `availability_report` and reads back `status` and `rejection_reason`; freshness comes from `zone_availability(now())`.
-- **Why:** one source of truth. The database owner already wrote and tested these rules, so the API cannot drift from them.
-- **Evidence:** `database/02_rules.sql` (`trg_validate_availability_report`), `backend/src/repositories/reports.repository.ts`, `database/tests/test_data_rules.sql`.
-
-### D5. Rejected reports return HTTP 201 with `verdict: "Rejected"`
-- **Why:** a rejected report is still stored as an audit row (the table is append-only), and the frontend contract shows both verdicts in the report log. It is a valid business outcome, not a client error.
-- **Evidence:** live test of out-of-order, future-time and unauthorised reports; `frontend/CONTRACT.md`.
-
-## 3. Security decisions
-
-### D6. JWT in an HttpOnly cookie (`parkly_session`)
-- **Options:** token in the response body + localStorage vs. HttpOnly cookie.
-- **Choice:** cookie (sameSite=lax), 8 hour lifetime; a Bearer header is also accepted. The token is not returned in the body.
-- **Why:** JavaScript cannot read the cookie, which reduces XSS token theft. The frontend uses `credentials: include`.
-- **Evidence:** `backend/src/routes/auth/auth.service.ts`, `app.ts` (CORS credentials from `CORS_ORIGIN`).
-
-### D7. argon2 password hashing; placeholder hashes never validate
-- **Why:** the seed users carry placeholder hashes. The API refuses them, so nobody can log in until a real hash is set.
-- **Evidence:** `seedDemoPasswords.ts` sets hashes for dev only.
-
-### D8. Uniform login failure (401 `INVALID_CREDENTIALS`)
-- **Why:** no distinction between unknown email, wrong password and inactive account, which avoids account enumeration.
-
-### D9. Users are re-loaded from the DB on every request
-- **Why:** a deactivated user or changed role takes effect immediately; the token is not trusted for role.
-
-### D10. The SYSTEM gateway account cannot log in
-- **Why:** it is a machine account (simulated gateway), not a person. Verified live: login returns 401.
-
-### D11. Role-based access
-- DB `DRIVER` → `driver`; `OPERATOR`, `ADMIN`, `SYSTEM` → `operator`. Report routes need `operator` (drivers get 403). Zones need any logged-in user.
-- **Why:** it matches the two user flows in the README and the roles in the contract.
-
-### D12. Parameterised queries only, zod validation at the boundary
-- **Why:** prevents SQL injection and malformed input. Errors use one envelope, `{error:{code,message,fields?}}`.
-
-## 4. Contract gap decisions (frontend contract vs database)
-
-| # | Gap | Decision | Why |
-|---|---|---|---|
-| G1 | Frontend wants `available: number`; a zone with no accepted report has none | Return `available: 0`, `observedAt: null` (UI shows Unknown); add `availabilityStatus`, `freshness`, `code` as additive fields | The frontend type guard requires a number; additive fields do not break it |
-| G2 | Frontend sends a `source` (manual/simulated) | **OPEN.** The backend ignores it and stores `OPERATOR_MANUAL` | Operator submissions are manual by definition; a simulated source would need a separate path |
-| G3 | Signup sends a licence plate, DB has a vehicle table | Create a `DRIVER`, affiliation `STUDENT`; create a vehicle only if a plate is given, with province/make/colour `Unknown`. **OPEN** | The DB requires fields the UI does not collect |
-| G4 | Operator history scope | Own reports plus reports for assigned zones; ADMIN sees all. **OPEN** | An operator should see the rejected report they submitted even to a zone they are not assigned to. Verified live: ADMIN sees 122 reports, ADT operator 78, PHY operator only zone 2 |
-| G5 | Profile editing | `PATCH /auth/me` updates name and first vehicle. **OPEN** | Matches the frontend profile page; email and role are not editable |
-| G6 | `observedAt` | Optional, default now; must be an integer `available`. Range, future-time and order errors are the DB's verdict, not 422 | Keeps rule ownership in the DB (D4) |
-| G7 | Ids | Returned as strings | The frontend contract uses string ids |
-
-## 5. Environment and tooling decisions
-
-- **DB port 5434 on this machine.** Local PostgreSQL 16 and 17 services hold 5432 and 5433. `docker-compose.yml` now reads `"${DB_PORT:-5432}:5432"`, so teammates keep the default 5432 and the change is backward compatible.
-- **`--env-file-if-exists=.env`** in the npm scripts loads config without an extra dependency (Node 24).
-- **Demo passwords by script, not committed.** `npm run seed:demo` sets `demo-pass-123` on the 35 mock users (SYSTEM excluded). The script is dev-only; no hashes or secrets are committed. `.env` is git-ignored in every folder.
-- **Tests mock the repositories** (14 tests, no DB needed) so they run anywhere and in CI. Real-DB behaviour was verified by live smoke tests instead.
-
-## 6. Verification evidence
+### Phase A checks (zone-count prototype, before 3 Dec)
 
 | Check | Result |
 |---|---|
-| `backend`: `npm run lint`, `npm run build`, `npm test` | pass; 14 of 14 tests |
-| `frontend`: `type-check`, `build`, `test` | pass; 9 of 9 tests; lint has 0 errors, 522 pre-existing warnings |
+| `database/tests/test_data_rules.sql` | 31 checks pass (count below 0 / above capacity, 1 → 0 spaces, late older report, same-time report, 10:00 fresh vs 10:01 stale, threshold from settings, authorisation, future time, append-only, recommendation) |
+| Backend `lint`, `build`, `test` | pass; 14 of 14 tests |
+| Frontend `type-check`, `build`, `test` | pass; 9 of 9 tests |
 | Live API smoke test vs seeded PostgreSQL | login, me, logout, signup, PATCH, zones, accepted and rejected reports, history filters, 401/403/409 |
-| Rejection cases | invalid count, future timestamp, unauthorised zone, older timestamp and same timestamp (out-of-order) |
-| Role scoping | ADMIN 122 reports vs. ADT operator 78; PHY operator sees only zone 2 |
-| SYSTEM account login | 401 |
-| Browser run, real mode | operator login → submit → report log with accepted and rejected rows; driver signup → zones → zone detail → profile save persisted after reload; driver redirected from `/operator/*`; logout |
+| Role scoping | ADMIN 122 reports vs. ADT operator 78; PHY operator sees only zone 2; SYSTEM account login 401 |
+| Browser run, real mode | operator login → submit → report log with accepted and rejected rows; driver signup → zones → zone detail → profile saved after reload; driver redirected from `/operator/*` |
 
-## 7. Known limitations and open items
+## Review decisions
 
-- No login rate limiting yet; no OpenAPI file.
-- The five **OPEN** items above (G2–G5, plus signup affiliation default) need confirmation from the team and a matching update to `frontend/CONTRACT.md`.
-- Reservation, parking-session and payment flows are out of scope (README).
-- Operator-to-driver spot updates are not implemented end-to-end in API mode. The backend currently accepts zone-wide availability counts only; it has no per-spot status/inventory endpoint. The current operator UI submits individual spot reports only in mock mode and disables that action against the API, so those reports cannot currently update a real driver's spot map. `GUIDE_SCOPE.md` and `WORKFLOW.md` describe the intended next workflow: persist accepted reports in the shared database, expose latest spot status together with reservation/session occupancy, and have the driver map refresh while visible (initially polling about every 10 seconds and immediately on return to the tab). Polling is not instant push; WebSocket/SSE is optional. This work also requires resolving the scope conflict: the current `PLAN.md`, `README.md`, and `AGENTS.md` still exclude reservation/session endpoints, while the newer guide/workflow describe them.
-- The project folder was not a git repository during development, so there is no commit history. This file and `PLAN.md` are the record. Follow the README Git flow once it is pushed (branch `backend/...`, a PR, one reviewer).
+### 3 Dec review of the whole repository (Claude Code, checked by the team)
+- **Operator → driver workflow broken in real-API mode.** Commit `0f98c0e` replaced the zone-count
+  operator form with a per-spot form whose submit button is disabled when `VITE_USE_MOCK=false`, so
+  operators could not submit anything to the API. Decision: implement per-spot reports end to end
+  (Phase B) rather than restore the old form.
+- **Scope conflict** between `GUIDE_SCOPE.md`/`WORKFLOW.md` (sessions, payment) and README/AGENTS/PLAN
+  ("out of scope"). Decision (team, 3 Dec): implement the guide's scope with rules in the database;
+  all documents updated to match.
+- **Freshness boundary mismatch** between frontend and DB (see B2). Decision: the frontend displays the
+  database status.
+- **Mock session store bug:** the old browser-only session store never set its owner, so sessions were
+  not saved and could leak between accounts in one tab. Replaced by the API-backed store.
+- **Recommendation message missing:** the zone detail showed nothing when no alternative existed.
+  Now shows "No reliable alternative is known", and suggests another zone only when it is fresh and has space.
 
-## 8. Likely defence questions
+### Problems faced while developing and testing (3 Dec, Milin Amornruttanadecha)
 
-- **Why not validate reports in the API?** D4: one source of truth, already tested in `database/tests/test_data_rules.sql`.
-- **Why HTTP 201 for a rejected report?** D5: it is stored as an audit row and shown in the log.
-- **How are passwords protected?** argon2 hashes, a uniform 401, no token in the body (D6–D8).
-- **Can a driver call operator endpoints?** No, they get 403 (D11); this was checked in the browser and the API.
-- **Is the data real?** No. All parking data is simulated; the UI labels it.
+| Problem | What happened | How it was solved |
+|---|---|---|
+| Main workflow broken in real-API mode | The per-spot operator form could not submit to the API, so operators could not update anything | Implemented per-spot reports and sessions end to end (Phase B) |
+| Docker could not download PostgreSQL | `docker compose up` failed: Docker Hub "401 Unauthorized" (Docker Desktop sign-in) | Pulled the same official image from the AWS public mirror and tagged it `postgres:16`; `docker-compose.yml` unchanged; workaround documented in README |
+| Port clash with the PC's own PostgreSQL 12 | Port 5432 is taken by a local PostgreSQL 12, so a backend using `localhost:5432` talks to the wrong database | Project DB runs in Docker on 5434; Milin changed `backend/.env.example` to use port 5434 |
+| Website tested in mock mode by mistake | `frontend/.env` had `VITE_USE_MOCK=true` (the old default), so the website did not use the backend or database | Milin made the real API the default in `frontend/.env.example` (`VITE_USE_MOCK=false`); docs updated |
+| Zone showed "Stale" right after a spot was released | See B8 | Finished sessions count as fresh information; mock follows the DB rules |
+| Used spots showed "Old data" | See B9 | Simulated sensor heartbeat (`npm run seed:spots:watch`) |
+| Some SQL tests could never fail | See B7 | Split into two statements; mutation testing |
+| Integration test failed: "database parking_test does not exist" | The Docker database had been recreated (`down -v`), which also deletes `parking_test` | Recreated it with `createdb`; documented in backend README |
+
+### Phase B design decisions
+- **E1. Rules in SQL** (`04_spots_sessions.sql`), same reason as D4 below; the API maps DB error codes
+  PS001–PS007 to HTTP. Evidence: `backend/src/routes/sessions/sessions.service.ts`.
+- **E2. Concurrency guaranteed by the database:** row lock on the spot in `start_session` and in the
+  report trigger, plus partial unique indexes. A TypeScript check-then-insert could let two requests
+  through. Evidence: SQL check 31, integration test.
+- **E3. Reserve = start** (one confirmation creates an ACTIVE session), matching the single UI action.
+- **E4. Operator release only for observations after the session started.**
+- **E5. Zone totals from spot reports**; FULL only with fresh data for every spot.
+- **E6. Observation time defaults to the moment of submission:** the UI omits `observedAt` unless the
+  operator enters a time, and the server stamps it. The old form pre-filled the page-load time, which
+  became wrong (and could be rejected as out-of-order) if the page was left open.
+- **E7. Payment wording:** "Session complete — you confirmed the demo payment", never "payment
+  successful"; the DB column is `payment_declared_at`.
+- **E8. Session state only on the server:** no browser storage outside mock mode, so a reload, another
+  device, or an operator release is always reflected.
+
+### Phase A decisions (backend, kept from the earlier record)
+- **D1.** Three tiers: browser → API → PostgreSQL; the frontend never touches the DB.
+- **D2.** Follow the README backend file plan (routes/controller/service, repositories, schemas, middleware).
+- **D3.** Express + TypeScript; `zod`, `pg`, `argon2`, `jsonwebtoken`, `vitest` + `supertest`.
+- **D4.** Business rules stay in the database; the API inserts and reads back `status`/`rejection_reason`.
+- **D5.** Rejected reports return HTTP 201 with `verdict: "Rejected"` (stored audit row, valid outcome).
+- **D6.** JWT in an HttpOnly `parkly_session` cookie (sameSite=lax, 8 h); Bearer also accepted.
+- **D7.** argon2 hashing; seed placeholder hashes never validate; `npm run seed:demo` sets dev passwords.
+- **D8.** Uniform 401 `INVALID_CREDENTIALS` to avoid account enumeration.
+- **D9.** Users re-loaded from the DB on every request, so deactivation/role changes apply at once.
+- **D10.** The SYSTEM gateway account cannot log in.
+- **D11.** Roles: `DRIVER` → `driver`; `OPERATOR`/`ADMIN`/`SYSTEM` → `operator`.
+- **D12.** Parameterised queries; zod validation; one error envelope `{error:{code,message,fields?}}`.
+- **Contract gaps G1–G7:** numeric `available` with `observedAt: null` for Unknown; source always
+  `manual` for operator input; signup creates a `DRIVER`/`STUDENT` with optional vehicle (`Unknown`
+  province/make/colour); history = own + assigned zones (ADMIN all); `PATCH /auth/me` for name and
+  vehicle; optional `observedAt`; string ids. Open items: G3–G5 still to be confirmed by the team.
+- **Environment:** DB on host port 5434 on the dev PC (5432/5433 taken by local PostgreSQL);
+  `docker-compose.yml` reads `${DB_PORT:-5432}`.
+
+## Member contributions
+
+_Each member writes their own entry. These are intentionally left for the members to complete._
+
+### Milin Amornruttanadecha
+- My technical contribution:
+  - **Database (Phase A):** designed the `parking` schema, the report-validation trigger, the
+    freshness/status function with a controlled clock (`zone_availability(p_now)`), the
+    recommendation rule, the deterministic simulated seed (2 zones, 240 spots, 36 users) and the 31
+    SQL tests that cover the instructor's checks; set up `docker-compose.yml`.
+  - **Repository review (3 Dec):** ran every check and found that the operator → driver workflow was
+    broken in real-API mode, that the documents contradicted each other about scope, and that the
+    frontend and database disagreed on when data becomes stale.
+  - **Per-spot reports and sessions (3 Dec), implemented with Claude Code from my specification:**
+    `database/04_spots_sessions.sql` (append-only spot reports validated by a trigger, parking
+    sessions with partial unique indexes, `spot_inventory`, `zone_spot_availability`, session
+    functions, operator release, demo data generator); three SQL test files (154 checks); the six
+    backend endpoints, the error mapping and `npm run seed:spots`; the real-database concurrency
+    test; the frontend operator form, spot map, session, payment and receipt screens with 10 s
+    polling; and the README/AGENTS/PLAN/EVIDENCE/CONTRACT updates.
+  - **Configuration:** made the real API the default for the frontend (`frontend/.env.example`:
+    `VITE_USE_MOCK=false`) and pointed `backend/.env.example` at the Docker database on port 5434.
+  - **Manual testing:** tested the website as driver and operator; found the "Stale after release"
+    (B8) and "Old data on used spots" (B9) problems, then retested after the fixes.
+  - **Testing:** ran the database tests, mutation testing of the SQL rules (11/11 planted bugs caught),
+    the integration test five times, a 33-step live API run, a frontend ⇄ API contract check and a
+    database audit (B1–B7 above).
+- References: `database/01_schema.sql`, `02_rules.sql`, `03_seed.sql`, `04_spots_sessions.sql`,
+  `database/tests/*.sql`, `docker-compose.yml`; `backend/src/repositories/{zones,spotReports,sessions}.repository.ts`,
+  `backend/src/routes/{zones,operatorReports,sessions}/`, `backend/tests/{zones,spotReports,sessions,sessions.integration}.test.ts`;
+  `frontend/src/services/{apiAdapter,freshness,sessions}.ts`, `frontend/src/stores/{parking,session}.ts`,
+  `frontend/src/views/Screens.vue`; commit `46617cb` (initial database) and the commits on branch
+  `backend/spot-sessions`.
+- What I inspected: I tested the website myself and found that after an operator released my
+  driver's spot, the zone list showed "Stale" instead of current data; this led to the fix in B8
+  (a finished session counts as fresh information; the mock follows the database rules). A second
+  test showed spots I had used (A-02, A-03) as "Old data" while others looked current, which led to
+  the simulated sensor heartbeat in B9.
+  I also inspected the AI-written SQL tests. Mutation testing showed that four checks of the form
+  "do X and check that nothing changed" ran in a single statement and could not see the effect of X,
+  so they would pass even if the rule was broken (for example, a rejected report releasing a
+  session). I had them split into separate statements and confirmed that the planted bug is now
+  caught (B7).
+- My decision and reason:
+  - **Keep every rule in the database**, including session conflicts, so the zone list, the spot map
+    and the API can never disagree, and so the rules can be tested with a controlled clock.
+  - **An operator "Available" report ends a session only if it was observed after the session started**,
+    because an older observation says nothing about the car that is parked there now.
+  - **Zone totals are derived from spot reports, and a zone is FULL only if every spot is fresh**, so
+    missing or old data is never shown as Full (instructor feedback: Unknown/Stale must differ from Full).
+  - **Require a real-database concurrency test**, because tests with mocked repositories cannot show
+    a race between two drivers.
+  - **Run the project database in Docker on port 5434**, not on the PC's own PostgreSQL 12, so
+    everyone tests against the same PostgreSQL 16 setup.
+- Supporting evidence: B3 (exactly one winner out of 2 and out of 20 simultaneous drivers, repeated
+  5×); B4 checks 37a/b, E11a/b, E12a/b (release boundary); B2 checks 17, 20, E40, E45; B7
+  (11/11 planted bugs caught); database audit in B6; B8 and B9 (problems I found in the website and
+  their regression tests); "Problems faced" table.
+
+### Aleksei Petukhov
+- My technical contribution: _to fill in_
+- References: _commits / files_
+- What I inspected: _to fill in_
+- My decision and reason: _to fill in_
+- Supporting evidence: _to fill in_
+
+### Pinyada Suthisopha-aphorn
+- My technical contribution: _to fill in_
+- References: _commits / files_
+- What I inspected: _to fill in_
+- My decision and reason: _to fill in_
+- Supporting evidence: _to fill in_
+
+## AI use
+
+- Tools used: Claude Code (Claude Opus 5.5) on 3 Dec; _other tools used earlier: to fill in_.
+- How they helped (3 Dec): reviewed the whole repository and ran all available checks; found the
+  broken operator → driver path, the scope conflict and the freshness boundary mismatch; following
+  the team's written specification, drafted `database/04_spots_sessions.sql`, its SQL tests, the
+  spot-report and session endpoints with unit and integration tests, the frontend wiring, and these
+  document updates; ran the database, integration, mutation, live API and contract checks (B1–B7).
+  The team chose the scope, the database-first design, the release rule and the concurrency test.
+  Milin Amornruttanadecha tested the website by hand and reported the problems fixed in B8 and B9.
+- Where AI output was corrected: the first SQL tests contained checks that could not fail (single
+  statement, single snapshot); found by mutation testing and fixed (B7). A false claim in an early
+  PLAN.md draft (that the AI had proposed service-layer checks) was removed.
+
+## User feedback
+
+**PENDING.** Planned: a student driver (or a classmate as a clearly identified proxy) is shown three
+simulated situations (fresh availability, a stale zone, an unknown zone) and asked which car park
+they would drive to, then completes "take a spot and finish the session". Record: user role, task,
+one concrete observation, and the change it led to (or why none).
+
+- User role: _to fill in_
+- Task attempted: _to fill in_
+- Observation: _to fill in_
+- Response: _to fill in_
+
+## Checkpoint update
+
+_To fill in from the checkpoint submission of 26 Nov._
+
+## Final status
+
+_Draft — update before the 6 Dec submission._
+
+- What works: per-spot operator reports with DB validation (B1); driver zone list and spot map from
+  spot reports with 10 s polling, Stale/Unknown never shown as Full (B2); parking sessions with
+  conflict-safe reservation (B3), Stop, demo fee and self-confirmed demo payment, operator release
+  (B4); demo data kept fresh by a simulated sensor (B5, B9); data current right after every change
+  (B8); verified end to end through the live API (B6), by mutation testing (B7) and by manual
+  browser testing (Milin, 3 Dec).
+- Not yet done: a recorded user/proxy walkthrough (User feedback), member entries for Aleksei and
+  Pinyada, the checkpoint update.
+- What user feedback revealed: _pending_.
+- What we would improve next: _to fill in_ (e.g. push updates instead of polling, login rate limiting).

@@ -1,80 +1,87 @@
 # AGENTS.md — MUIC Smart Parking Locator (Team T04)
 
-Guidance for AI coding agents. Current focus: **implement the backend API in `backend/`**. See [PLAN.md](PLAN.md).
+Instructions for AI coding assistants. Product details are in [README.md](README.md); plan and
+progress in [PLAN.md](PLAN.md); checks and decisions in [EVIDENCE.md](EVIDENCE.md).
 
-## Architecture
+## Project context
+
+Parkly: drivers see **simulated** per-spot availability for two car parks (ADT, PHY), hold a spot in
+a parking session and finish it with a manual demo payment; operators report individual spots.
 
 ```
-Vue frontend (frontend/) ⇄ Backend API (backend/) ⇄ PostgreSQL 16 (database/, schema `parking`)
+Vue frontend (frontend/) ⇄ Express/TypeScript API (backend/) ⇄ PostgreSQL 16 (database/, schema `parking`)
 ```
 
 - The frontend never talks to PostgreSQL. Only the backend does.
-- Data is **simulated/mock**. Never claim it is real MUIC availability.
-- `backend/` is empty (`.gitkeep`). **Follow the README.md "Backend file plan" exactly** (file names, folders, responsibilities). Do not add top-level folders or rename files without team agreement.
+- Data is simulated/mock. Never claim it is real MUIC availability or that a payment was verified.
 
-```
-backend/ package.json tsconfig.json .env.example README.md
-  src/ app.ts server.ts
-    config/env.ts            db/pool.ts
-    middleware/ authenticate.ts authorize.ts errorHandler.ts
-    routes/auth/            auth.routes.ts auth.controller.ts auth.service.ts
-    routes/zones/           zones.routes.ts zones.controller.ts zones.service.ts
-    routes/operatorReports/ reports.routes.ts reports.controller.ts reports.service.ts
-    repositories/ auth.repository.ts zones.repository.ts reports.repository.ts
-    schemas/ auth.schema.ts zones.schema.ts reports.schema.ts
-  tests/ auth.test.ts zones.test.ts reports.test.ts
-```
-
-`app.ts` wires route groups; `server.ts` starts the API; routes define endpoints; services hold application rules; repositories read/write PostgreSQL; schemas validate input; middleware handles login, permissions, errors.
-
-## Sources of truth (read before coding)
+## Relevant files
 
 | Topic | File |
 |---|---|
-| Provisional API contract | `frontend/CONTRACT.md` |
-| Adapter that consumes the API (paths, envelopes) | `frontend/src/services/apiAdapter.ts`, `frontend/src/api/types.ts` |
-| Open questions to confirm | `frontend/OPEN_QUESTIONS.md` |
+| API contract (paths, shapes, errors) | `frontend/CONTRACT.md` |
+| Frontend adapter for that contract (only place with endpoint paths) | `frontend/src/services/apiAdapter.ts`, `frontend/src/api/types.ts` |
+| Screen-by-screen workflow | `frontend/WORKFLOW.md`, `frontend/src/views/Screens.vue` |
+| Expanded scope and its decisions | `backend/GUIDE_SCOPE.md` |
 | Schema, enums | `database/01_schema.sql` |
-| Business rules (report validation, freshness, status) | `database/02_rules.sql` |
-| Seed/mock data, DB tests | `database/03_seed.sql`, `database/tests/test_data_rules.sql` |
+| Zone-count rules (validation, freshness, recommendation) | `database/02_rules.sql` |
+| Spot reports, sessions, spot inventory, zone totals from spots | `database/04_spots_sessions.sql` |
+| Seed/mock data | `database/03_seed.sql` |
+| DB tests (controlled clock) | `database/tests/test_data_rules.sql`, `test_spots_sessions.sql`, `test_spots_edge_cases.sql` |
+| Backend layering | `backend/src/routes/**` → `*.service.ts` → `backend/src/repositories/*` → pg |
+| Backend tests | `backend/tests/*.test.ts` (mocked repos), `backend/tests/sessions.integration.test.ts` (real DB) |
 
-## Stack (backend)
+## Change boundaries
 
-TypeScript (required by the README plan: `package.json`, `tsconfig.json`). Library picks are not fixed by the README; default suggestion: Express, `pg`, `zod`, `argon2`, `vitest` + `supertest`.
-Layering: `routes → controller → service → repository → pg`. Keep SQL only in `repositories/`.
-
-## Non-negotiable rules
-
-1. **Business rules live in the DB** (`trg_validate_availability_report`, `zone_availability()`). Do NOT re-implement validation, freshness, or FULL/LIMITED/STALE logic in JS. Insert the report, read back `status`/`rejection_reason`, and map it. Read zones via `zone_availability(now())`.
-2. `availability_report` is append-only. Never UPDATE/DELETE it. Rejected reports are still inserted (audit) and returned to the operator with `verdict: "Rejected"`; they are never shown to drivers.
-3. Always use parameterized queries. No string-built SQL.
-4. Never store/log plaintext passwords or return `password_hash`. Seed hashes are placeholders — do not treat as valid.
-5. The server role is authoritative; derive it from the DB (`DRIVER`→`driver`, `OPERATOR`/`ADMIN`/`SYSTEM`→`operator` for the frontend) and enforce it with middleware, not client input.
+1. **Business rules live in the database** (`trg_validate_availability_report`, `trg_validate_spot_report`,
+   `spot_inventory()`, `zone_spot_availability()`, `start_session()`/`stop_session()`/`confirm_session_payment()`).
+   Do NOT re-implement validation, freshness, FULL/LIMITED/STALE/UNKNOWN or session conflicts in
+   TypeScript. Insert/call, read back the result, and map it. The frontend displays the server's
+   `availabilityStatus`; its own freshness rule is only a mock-mode fallback.
+2. `availability_report` and `spot_report` are append-only; `parking_session` rows are never deleted.
+   Rejected reports are stored and returned with `verdict: "Rejected"`; they never affect drivers.
+3. Parameterized queries only. SQL only in `backend/src/repositories/` (and the two dev seed scripts in `src/db/`).
+4. Never store/log plaintext passwords or return `password_hash`. Seed hashes are placeholders.
+5. The server role is authoritative (`DRIVER`→`driver`; `OPERATOR`/`ADMIN`/`SYSTEM`→`operator`),
+   enforced with `authorize()` middleware. Session routes act only on the caller's own session.
+   Never expose another driver's identity (spot inventory only returns `heldByYou`).
 6. Do not commit `.env`; secrets come from env vars validated in `config/env.ts`.
-7. Reservation/session/payment endpoints are out of scope.
-8. Keep response shapes exactly as `frontend/CONTRACT.md` unless the contract file is updated in the same change.
-
-## Conventions
-
-- JSON in/out, camelCase fields; IDs are strings in the API (DB ints → `String(id)`).
-- Timestamps are ISO-8601 UTC.
-- Error body: `{ "error": { "code", "message", "fields"?: {name: string} } }`; statuses 401/403/409/422/5xx.
-- Base path `/api`. Default port 8000 (frontend example `http://localhost:8000/api`). Enable CORS with credentials for the frontend origin (`http://localhost:3000`) and expose the `Date` header.
-- Auth: HttpOnly, SameSite cookie session (signed JWT or server session); optionally also return `token`.
+7. Out of scope: real payment providers or transfer verification, sensors/camera counting,
+   navigation, push/WebSocket (polling every 10 s is the agreed mechanism), public hosting.
+8. Keep response shapes exactly as `frontend/CONTRACT.md`. If a shape changes, update the contract,
+   `apiAdapter.ts` and `types.ts` in the same change and tell the frontend owner.
+9. Schema changes go in a numbered `database/0N_*.sql` file plus a SQL test; do not edit the seed's
+   deterministic data without the database owner.
+10. Ask the team before adding top-level folders, renaming files, removing agreed behaviour,
+    or changing the freshness threshold / fee / session rules.
 
 ## Commands
 
 ```bash
-docker compose up -d                       # Postgres with schema+seed on :5432
-docker compose down -v                     # wipe DB
-psql $DATABASE_URL -f database/tests/test_data_rules.sql   # DB rule tests
-cd frontend && npm install && npm run type-check && npm run lint && npm test
-cd backend  && npm install && npm run dev | build | lint | test   # once scaffolded
+DB_PORT=5434 docker compose up -d          # Postgres 16 with database/01–04 loaded (port 5434 on the dev PC)
+docker compose down -v                     # wipe DB (next up reloads the SQL files)
+docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_data_rules.sql
+docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_spots_sessions.sql
+docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_spots_edge_cases.sql
+cd backend  && npm install && npm run lint && npm test && npm run build
+cd backend  && npm run test:integration    # needs TEST_DATABASE_URL to a *_test database
+cd backend  && npm run seed:demo && npm run dev   # plus npm run seed:spots:watch in another terminal
+cd frontend && npm install && npm run type-check && npm run lint && npm test && npm run build
+cd frontend && npm run dev                 # with VITE_USE_MOCK=false for the real API
 ```
 
-## Workflow
+## Working and review expectations
 
-- Per README "How we work with Git": `main` always works and nobody pushes to it; one branch per task named `backend/...` (e.g. `backend/zones-endpoint`); commit messages say what changed, prefixed `backend: ` (e.g. `backend: add operator update endpoint`); open a PR and have one teammate review before merging.
-- Endpoints/response shapes in `frontend/CONTRACT.md` must be confirmed with the backend owner before integration.
-- Run backend lint + tests before finishing. For frontend integration, run with `VITE_USE_MOCK=false` and `VITE_API_BASE_URL` set.
-- If you change an endpoint shape, update `frontend/CONTRACT.md` and tell the frontend owner (adapter lives in one file).
+- Follow PLAN.md; record a plan change there before implementing it. Work in small steps and run
+  the relevant checks after each step.
+- Git: `main` always works and nobody pushes to it; one branch per task (`db/...`, `backend/...`,
+  `frontend/...`); commit messages prefixed with the area (`backend: add spot report endpoint`);
+  open a PR and have one teammate review before merging.
+- Write the expected outcome of a check in EVIDENCE.md before generating test code; inspect the
+  assertions; when an action is rejected, check that stored data did not change.
+- In SQL tests, never perform an action and check its effect in the same statement (one snapshot);
+  use two statements. Mutation-test new rules (plant a bug, confirm a test fails).
+- Report results honestly: list every check run with its result, say which checks could not be run
+  and why, and flag uncertainty for human review. Never fill EVIDENCE.md member entries or user
+  feedback on someone's behalf.
+- For frontend integration, run with `VITE_USE_MOCK=false` and `VITE_API_BASE_URL` set.

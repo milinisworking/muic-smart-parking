@@ -4,9 +4,9 @@ The backend in `../backend` now implements the REST contract in `CONTRACT.md`
 (answers to questions 1–4, 6, 8, 10 are as implemented there). Questions still
 needing a team decision:
 
-- Q5 spot inventory / reservation / session / payment endpoints (still out of scope).
+- Q5 spot inventory / session / demo payment: implemented (team decision 2026-12-03); see CONTRACT.md.
 - Q7 `PATCH /auth/me` is implemented for name, licensePlate, carModel; confirm that's the intended permission set.
-- Q9 the source dropdown (Manual/Simulated) is ignored by the backend, which always stores operator reports as manual — decide whether to hide the dropdown or support simulated reports.
+- Q9 resolved: the source dropdown was removed with the zone-count form; spot reports from the UI are stored as manual.
 - Operator history scope: own reports plus assigned zones (admins all) — confirm.
 
 Original question list (kept for reference):
@@ -26,8 +26,7 @@ Original question list (kept for reference):
    its threshold.
 5. Are spot inventory, reservation, current session, and payment endpoints
    planned? These screens/routes are disabled by default because no such
-   endpoints are documented. Set `VITE_FEATURE_RESERVATION=true` only after
-   implementing and confirming the provisional reservation endpoints.
+   endpoints are documented. (Answered: implemented, see CONTRACT.md.)
 6. What pagination and filter parameter names and response shape does operator
    report history use?
 7. Is `PATCH /auth/me` the supported method and route for saving profile
