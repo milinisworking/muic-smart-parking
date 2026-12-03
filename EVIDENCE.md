@@ -316,6 +316,83 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   separate and "the reserve and occupied works perfectly" — **pass**. The individual steps were not
   written down.
 
+### Real-API demo-data browser walkthrough (4 Dec)
+
+- Purpose and expected outcome: verify the actual website against the backend and PostgreSQL, not
+  mock mode; zone totals should equal the available spots shown by the section maps, an operator
+  report should update the driver's view, and completing a session should release its spot.
+- Setup: created a disposable database and loaded `database/01_schema.sql` through
+  `database/04_spots_sessions.sql`; ran `npm run seed:demo` and `npm run seed:spots:watch` (default
+  simulated occupancy share: 60%). Started the backend and frontend together with
+  `VITE_USE_MOCK=false`, `VITE_API_BASE_URL=http://localhost:8000/api`, and the simulated heartbeat
+  at 60-second intervals. The existing `parking` database was not used or changed.
+- Initial seed: 150 ADT and 90 PHY spot reports accepted, 0 rejected. Database totals were ADT
+  57/150 available and PHY 28/90 available, with no stale or unknown spots. In the website, section
+  counts matched those totals: ADT L1/L2/L3 = 21/18/18; PHY A/B/C = 10/9/9.
+- Workflow: the PHY operator reported A-07 Available; the report log showed Accepted. After driver
+  login, PHY increased from 28 to 29 available and row A increased from 10 to 11, with A-07 shown
+  as available. The driver selected A-07, started a session, stopped, and confirmed the demo
+  payment. The success screen showed the spot released; back on the zone list PHY remained 29/90,
+  and the map still showed A-07 available. The database confirmed A-07 `AVAILABLE`, the session
+  `COMPLETED` as `DRIVER_SELF_CONFIRMED`, and the zone had 0 stale / 0 unknown spots.
+- Actual result: **pass for this seeded run**; the website, API, and database stayed in sync through
+  report → session → completion. Counts are run-specific because the simulated seed randomizes
+  occupancy around the configured share; this run does not prove a fixed per-spot layout across
+  reseeds.
+- Run note: opening the frontend at `http://127.0.0.1:3000` caused a CORS error because the backend
+  was configured for `http://localhost:3000`. Using the documented `http://localhost:3000` origin
+  worked; no application change was needed. The disposable database/role and all three services
+  were removed/stopped after the walkthrough.
+
+### User manual real-API check (4 Dec)
+
+- Setup: the user recreated the local Docker database, confirmed PostgreSQL accepted connections
+  and that `parking.spot_report_status` existed, then started the backend, frontend
+  (`VITE_USE_MOCK=false`), and `seed:spots:watch`. Initial spot seeding returned ADT 150 accepted
+  and PHY 90 accepted, with 0 rejected.
+- Expected: a driver completing a session releases the spot; a future-dated report is rejected;
+  an accepted Occupied report appears as Occupied on the driver's map.
+- The user took PHY A-07 and confirmed the demo payment; on returning, it was not occupied, as
+  expected after release. An operator's A-07 Occupied report with a future observation time was
+  rejected as `REJECTED_FUTURE_TIMESTAMP`. Retrying with the observation time blank was accepted,
+  and the user confirmed A-07 appeared Occupied on the driver map. The rejection's effect on
+  stored or driver-visible data was not separately checked during this manual run.
+- Real-API confirmation: browser developer tools showed `GET http://localhost:8000/api/zones/2/spots`
+  returning `200 OK`. The user queried `spot_inventory(now())` in PostgreSQL and got
+  `PHY | A-07 | OCCUPIED`, matching the driver view. These checks show that this flow used the
+  backend and database, not frontend mock mode; the underlying parking data remains simulated.
+
+### Post-pull checks and manual walkthrough (4 Dec)
+
+- Scope: Aleksei and Copilot checked commit `a035b22` after the pull. The frontend used the real API
+  (`VITE_USE_MOCK=false`); all availability was simulated and payment was self-confirmed, not verified.
+- Automated checks: backend `npm run lint`, `npm test` and `npm run build` passed (37 unit tests;
+  6 integration tests skipped in the first run). A separate `npm run test:integration` against a
+  disposable `_test` database passed 6/6. Frontend `npm run type-check`, `npm test` and
+  `npm run build` passed (42 tests); `npm run lint` passed with 0 errors and 529 warnings.
+  All four SQL test files reported `ALL TESTS PASSED` against a clean disposable database loaded
+  with `database/01_schema.sql` through `database/05_demo_fee_free_minutes.sql`.
+- Isolated browser check: two mock drivers logged in in separate tabs. One held PHY A-01 and the
+  other saw it as Occupied; after the first stopped and self-confirmed a 37-second session, the
+  receipt showed ฿0 and the other map showed A-01 available. A PHY operator then reported A-01
+  Occupied; the report was accepted and the other driver's map updated to Occupied. Temporary
+  databases and test servers were removed or stopped after the run.
+- Local environment issue and correction: the existing `parking` database had not loaded migration
+  05 and `demo_fee` returned ฿20 for one minute. Aleksei applied 05 without wiping the database;
+  subsequent queries returned ฿0 for one minute and ฿20 for 5 minutes 1 second. The initial local
+  spot data was stale because the simulated feed was not running; after starting the feed, both
+  zones showed fresh availability.
+- Manual real-API check by Aleksei: a PHY A-01 session lasting 5 seconds ended with a ฿0 demo
+  receipt and A-01 was selectable again. Operator Wanchai's A-01 Occupied report was accepted and
+  the driver's map showed Occupied. A later A-02 session for Arisa showed **Reserved** to its holder;
+  Aleksei reported that the other driver saw **Occupied**. The holder's home button opened the
+  reserved spot map. A 2-minute-43-second session ended with a ฿0 demo receipt. The two-account
+  check used separate browser windows; it was not a retest of the new-tab cookie restoration case.
+- Rejected report check: Wanchai, assigned to PHY, reported ADT L1-001 Occupied. The report was
+  rejected as unauthorised and appeared under both All and Rejected. A separate database query
+  before and after the report showed L1-001 remained AVAILABLE. After more than one heartbeat
+  interval, the rejected report remained visible under All.
+
 ### Check summary (3 Dec, after Phase B)
 
 | Check                                       | Command                                               | Result                                                                     |
@@ -551,7 +628,7 @@ _Draft — update before the 6 Dec submission._
   (B4); demo data kept fresh by a simulated sensor (B5, B9); data current right after every change
   (B8); several accounts logged in at once stay separate (B10); verified end to end through the live
   API (B6), by mutation testing (B7) and by manual browser testing (Milin, 3 and 4 Dec).
-- Not yet done: a recorded user/proxy walkthrough (User feedback), member entries for Aleksei and
-  Pinyada, the checkpoint update.
+- Not yet done: a recorded user/proxy walkthrough (User feedback), Pinyada's member entry, the
+  checkpoint update.
 - What user feedback revealed: _pending_.
 - What we would improve next: _to fill in_ (e.g. push updates instead of polling, login rate limiting).
