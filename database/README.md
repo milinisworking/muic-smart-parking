@@ -10,7 +10,10 @@ PostgreSQL 14+ (tested on 16). Everything lives in the schema `parking`.
 | `01_schema.sql` | Tables, types, constraints |
 | `02_rules.sql` | Data rules: report validation, freshness, recommendation |
 | `03_seed.sql` | Mock data: 2 zones, 240 slots + sensors, 36 users, 32 vehicles, one simulated morning |
+| `04_spots_sessions.sql` | Per-spot reports, parking sessions, spot inventory, zone totals from spots, session functions, `seed:spots` helper |
 | `tests/test_data_rules.sql` | 31 automatic checks from the instructor's feedback (rolls back, changes nothing) |
+| `tests/test_spots_sessions.sql` | 59 checks for spot reports and sessions with a controlled clock (rolls back, changes nothing) |
+| `tests/test_spots_edge_cases.sql` | 64 edge-case checks: exact boundaries, rejected actions change nothing, history, constraints, invariants, seed layout |
 
 ## Entity–relationship diagram
 
@@ -139,14 +142,14 @@ Ready-made scenarios (useful for the frontend and for testing with student drive
 **Option A: Docker** (from the repo root):
 
 ```bash
-docker compose up -d                      # first start loads all 3 files automatically
+docker compose up -d                      # first start loads all 4 files automatically
 docker exec -it muic-parking-db psql -U parking_admin -d parking
 ```
 
 **Option B: installed PostgreSQL / pgAdmin.** Create a database called `parking`, then run
-`01_schema.sql`, `02_rules.sql`, `03_seed.sql` in that order (pgAdmin: Query Tool → open file → ▶).
+`01_schema.sql`, `02_rules.sql`, `03_seed.sql`, `04_spots_sessions.sql` in that order (pgAdmin: Query Tool → open file → ▶).
 
-Re-running the three files rebuilds everything from scratch, and the result is always the same data.
+Re-running the four files rebuilds everything from scratch, and the result is always the same data.
 
 **Run the tests:**
 
@@ -155,7 +158,63 @@ psql -U parking_admin -d parking -v ON_ERROR_STOP=1 -f database/tests/test_data_
 # Docker: docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_data_rules.sql
 ```
 
-You should see 31 `PASS` lines and `ALL TESTS PASSED`.
+You should see 31 `PASS` lines and `ALL TESTS PASSED`. Run `tests/test_spots_sessions.sql` and
+`tests/test_spots_edge_cases.sql` the same way for the spot/session rules.
+
+## Per-spot reports and parking sessions (`04_spots_sessions.sql`)
+
+The driver app now works per spot. Zone totals are **derived from spot reports**
+(`zone_spot_availability(p_now)`), so the zone list and the spot map can never disagree.
+The zone-wide `availability_report` table and its rules above are kept and still tested,
+but the current UI no longer submits zone counts.
+
+**Spot report validation** (trigger `validate_spot_report`, first failure wins; rejected
+reports are kept for audit and never reach drivers; the table is append-only):
+
+| Check | Result if it fails |
+|---|---|
+| Reporter is active and allowed for the spot's zone (same rule as zone reports) | `REJECTED_UNAUTHORISED` |
+| `observed_at` not more than 2 min in the future | `REJECTED_FUTURE_TIMESTAMP` |
+| `observed_at` newer than the latest accepted report **for that spot** | `REJECTED_OUT_OF_ORDER` |
+
+**What a driver sees per spot** (`spot_inventory(p_now)`): `IN_SESSION` if a session holds
+it (wins over any report), else `UNKNOWN` (no information), `STALE` (latest information older
+than the 10-min threshold), or `AVAILABLE`/`OCCUPIED`. "Latest information" is the newest of an
+accepted report **or the moment a session on that spot finished** (the driver paid and left, or an
+operator released it): a freed spot is fresh AVAILABLE at once, even if its last report is old.
+Only `AVAILABLE` can be chosen.
+
+**Zone status from spots**: `AVAILABLE`/`LIMITED` when at least one spot is AVAILABLE;
+`FULL` only when *every* spot has fresh information and none is free; otherwise `STALE`
+(some spots have old data) or `UNKNOWN`. Missing data is never turned into FULL.
+
+**Sessions** (`parking_session`): confirming a spot creates an `ACTIVE` session →
+`PAYMENT_PENDING` after Stop (demo fee ฿20 per started hour, minimum one hour, from
+`system_setting.demo_fee_baht_per_hour`) → `COMPLETED`.
+
+* At most one unfinished session per driver and per spot: checked under a row lock in
+  `start_session()`, and guaranteed by the partial unique indexes
+  `one_open_session_per_driver` / `one_open_session_per_slot` even for simultaneous requests.
+* An accepted operator **Available** report closes the spot's session as
+  `OPERATOR_RELEASED` (who, when, which report) — **only if it was observed after the session
+  started**. An Occupied report never ends a session.
+* The driver's `confirm_session_payment()` records a manual demo declaration
+  (`payment_declared_at`). Nothing verifies a transfer or an amount.
+* Sessions are never ended by time or by closing a browser. Rows cannot be deleted, and a
+  completed session cannot be changed.
+* Errors use SQLSTATE `PS001`–`PS007` (see the comment in the file); the API maps them to HTTP.
+
+`simulate_spot_reports(p_now, p_occupied_share)` (used by `npm run seed:spots`) gives every
+free spot a fresh simulated report and skips spots held by a session.
+`refresh_spot_reports(p_now)` (used by `npm run seed:spots:watch`) is a simulated sensor heartbeat: it
+re-confirms every spot's latest known state as a fresh observation without changing it, and skips
+spots held by a session and spots with no information.
+
+```sql
+SELECT * FROM zone_spot_availability(now());
+SELECT * FROM spot_inventory(now()) WHERE zone_code = 'PHY' AND level_or_row = 'A';
+SELECT * FROM parking_session ORDER BY session_id DESC;
+```
 
 ## Queries for the backend team
 
