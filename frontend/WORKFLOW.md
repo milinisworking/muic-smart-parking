@@ -8,19 +8,14 @@ before connecting the reservation and per-spot workflows.
 
 ## Important implementation status
 
-- The current website is a demo. Mock mode uses browser fixtures and does not
-  represent real-time parking availability, real authentication, or real
-  payment.
-- Login, signup, profile, zone availability, and zone-wide operator reports
-  have documented API support in [`CONTRACT.md`](./CONTRACT.md).
-- The spot map, individual spot reports, reservation/session, and payment flow
-  are currently mock-only. They are disabled unless
-  `VITE_FEATURE_RESERVATION=true` and `VITE_USE_MOCK=true`.
-- The current API supports **zone-wide available counts**, not per-spot
-  reports. In API mode the operator's individual spot submit button is
-  disabled. Do not send an individual spot report to the zone-wide endpoint.
-- Backend support for individual spot status and session lifecycle is required
-  before enabling those flows with a real API.
+- The website is a demo. Parking data is simulated or typed in by operators; it
+  is not real-time availability, and payment is a manual demo declaration.
+- Everything below is implemented against the backend API (`VITE_USE_MOCK=false`)
+  and documented in [`CONTRACT.md`](./CONTRACT.md): login, signup, profile, zone
+  availability, per-spot operator reports, the spot map, parking sessions, the
+  demo payment confirmation and the report log.
+- Mock mode (`VITE_USE_MOCK=true`) imitates the same endpoints in browser storage
+  for frontend-only development.
 
 ## Roles, entry points, and navigation
 
@@ -28,14 +23,14 @@ before connecting the reservation and per-spot workflows.
 |---|---|---|
 | `/login` | Public | Log in; follow **Sign up** to `/signup`. |
 | `/signup` | Public | Create a driver account; return to `/login`. |
-| `/zones` | Driver | Review zone availability; open a zone's details; use the profile icon; start spot selection when the reservation demo is enabled. |
+| `/zones` | Driver | Review zone availability; open a zone's details; use the profile icon; start spot selection, or return to an unfinished session. |
 | `/zones/:id` | Driver | Review a zone's availability, freshness, and an eligible alternative; **Cancel** returns to `/zones`. |
-| `/spots` | Driver, mock-only feature | Choose a level/row, browse spot groups, select an available spot, and confirm it. |
-| `/session` | Driver, mock-only feature | View the active parking session and timer; **Stop** continues to payment. |
-| `/payment` | Driver, mock-only feature | View the demo fee and QR placeholder; save the QR (toast only) or manually confirm demo payment. |
-| `/success` | Driver, mock-only feature | Review the demo receipt; **Back to Home** returns to `/zones`. |
+| `/spots` | Driver | Choose a level/row, browse spot groups, select an available spot, and confirm it. |
+| `/session` | Driver | View the active parking session and timer; **Stop** continues to payment. |
+| `/payment` | Driver | View the demo fee and QR placeholder; save the QR (toast only) or manually confirm demo payment. |
+| `/success` | Driver | Review the demo receipt; **Back to Home** returns to `/zones`. |
 | `/profile` | Driver | Edit name and vehicle details, save, or log out. |
-| `/operator/update` | Operator | Submit an individual spot status report in mock mode; open the report log or log out. |
+| `/operator/update` | Operator | Submit an individual spot status report; open the report log or log out. |
 | `/operator/log` | Operator | Filter and review reports; return to the update form. |
 
 Unauthenticated users are sent to `/login`. The backend-provided role is
@@ -122,8 +117,6 @@ implementation.
 
 ### 3. Choose and confirm a parking spot
 
-This flow is presently available only in the mock demo.
-
 1. From `/zones`, press **Select Parking Spot** to open `/spots`.
 2. Select a section tab:
    - Adithayathon: `L1`, `L2`, or `L3`, each with 50 spaces.
@@ -147,9 +140,9 @@ The spot-map availability must come from per-spot status, not from guessing
 which spot IDs correspond to a zone-wide available count. A stale, unknown,
 occupied, or already reserved/active spot is not reservable.
 
-The current mock uses a simplified zone-count-based fallback when no
-individual spot report exists. This is only a visual demo approximation; a
-real API integration must replace it with per-spot inventory/status.
+With the real API the map comes only from per-spot inventory
+(`GET /zones/{id}/spots`). Only mock mode falls back to the mock zone count for
+spots nobody reported.
 
 ### 4. Active session and driver completion
 
@@ -197,8 +190,9 @@ On `/operator/update`:
 3. Select a spot number. The section and number together identify a valid
    database slot, such as `L2-014` or `B-07`.
 4. Choose **Available** or **Occupied**.
-5. Confirm or edit the observation time (default: current local time; send a
-   normalized timestamp to the backend).
+5. Leave the observation time empty to use the moment of submission (the
+   server stamps it), or enter an earlier time when reporting something seen
+   before.
 6. Press **Submit spot report**.
 
 The backend must authorize the operator, validate that the slot belongs to
@@ -245,10 +239,9 @@ submissions remain visible for audit and must include a human-readable reason.
 Per-spot reports and zone-wide count reports are different report types; do
 not mix their payloads or silently reinterpret one as the other.
 
-In the current UI, the status tabs and zone filter are wired to the
-zone-wide-report API query; mock per-spot entries are displayed separately.
-When adding backend per-spot history, agree whether filters and pagination
-apply to each report type separately or to a combined, typed history response.
+The log shows per-spot reports from `GET /operator/spot-reports`; the status tabs,
+zone filter and pagination apply to that list. Zone-wide count reports are no
+longer submitted by the UI.
 
 ## Backend behavior and data invariants
 
@@ -288,19 +281,7 @@ apply to each report type separately or to a combined, typed history response.
    conflict errors so the UI can show the right message and refresh state when
    necessary.
 
-## API coordination before integration
+## API coordination
 
-The existing zone and zone-wide report endpoints are documented in
-[`CONTRACT.md`](./CONTRACT.md). That contract currently does not define the
-following needed for the full website workflow:
-
-- per-spot inventory and latest report status;
-- submitting and listing individual spot reports;
-- current driver's active session and reservation/start/stop operations;
-- operator completion of an active session;
-- recording the driver's manual demo-payment self-confirmation and receipt
-  data (no payment-provider or bank verification).
-
-Agree on these endpoints, request/response fields, conflict behavior, and
-authorization rules with the frontend owner, then update `CONTRACT.md` before
-turning on the real-API workflow. Until then, keep these screens mock-only.
+All endpoints used by these flows are listed in [`CONTRACT.md`](./CONTRACT.md).
+Change that file and `src/services/apiAdapter.ts` together when an endpoint changes.

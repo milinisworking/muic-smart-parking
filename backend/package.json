@@ -9,7 +9,10 @@
     "start": "node --env-file-if-exists=.env dist/src/server.js",
     "lint": "tsc -p tsconfig.json --noEmit",
     "seed:demo": "tsx --env-file-if-exists=.env src/db/seedDemoPasswords.ts",
-    "test": "vitest run"
+    "seed:spots": "tsx --env-file-if-exists=.env src/db/seedSpotReports.ts",
+    "seed:spots:watch": "tsx --env-file-if-exists=.env src/db/seedSpotReports.ts --watch",
+    "test": "vitest run",
+    "test:integration": "vitest run tests/sessions.integration.test.ts"
   },
   "dependencies": {
     "argon2": "^0.41.1",

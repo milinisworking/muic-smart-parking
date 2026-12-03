@@ -26,6 +26,11 @@ export interface ApiZone {
   source: ZoneSource
   status: ZoneStatus
   updatedMinutesAgo: number | null
+  /** True when `status` was decided by the server (database rules); the client then never recomputes it. */
+  statusFromServer?: boolean
+  /** Spots that never reported or whose report is old; they are not counted as available. */
+  unknownSpots?: number
+  staleSpots?: number
 }
 
 export interface ZonePayload {
@@ -35,6 +40,45 @@ export interface ZonePayload {
   available: number
   observedAt: string | null
   source: ZoneSource
+  /** Database status: AVAILABLE, LIMITED, FULL, STALE or UNKNOWN. */
+  availabilityStatus?: string
+  unknown?: number
+  stale?: number
+}
+
+export type SpotStatus = 'available' | 'occupied' | 'in_session' | 'stale' | 'unknown'
+
+export interface ApiSpot {
+  id: string
+  section: string
+  number: number
+  status: SpotStatus
+  observedAt: string | null
+  heldByYou: boolean
+}
+
+export interface SpotInventory {
+  zoneId: string
+  spots: ApiSpot[]
+  serverNow: number
+}
+
+export type ParkingSessionStatus = 'active' | 'payment_pending' | 'completed'
+
+export interface ParkingSession {
+  id: string
+  zoneId: string
+  zoneName: string
+  spotId: string
+  section: string
+  status: ParkingSessionStatus
+  startedAt: string
+  stoppedAt: string | null
+  feeBaht: number | null
+  completedAt: string | null
+  completion: 'driver_self_confirmed' | 'operator_released' | null
+  /** Manual demo declaration only; never a verified payment. */
+  paymentDeclaredAt: string | null
 }
 
 export interface ZoneListResult {
@@ -80,9 +124,23 @@ export interface OperatorSpotReport {
   zoneId: string
   sectionId: string
   spotNumber: number
+  spotId: string
   available: boolean
   observedAt: string
+  source: ZoneSource
+  verdict: 'Accepted' | 'Rejected'
+  reasonCode: string
+  reason: string
   createdAt: string
+  /** Set when this "Available" report closed a driver's parking session. */
+  releasedSessionId: string | null
+}
+
+export interface OperatorSpotReportResult {
+  reports: OperatorSpotReport[]
+  page: number
+  pageSize: number
+  total: number
 }
 
 export interface OperatorSpotReportInput {
@@ -90,7 +148,8 @@ export interface OperatorSpotReportInput {
   sectionId: string
   spotNumber: number
   available: boolean
-  observedAt: string
+  /** Omit to let the server use the moment it receives the report. */
+  observedAt?: string
 }
 
 export interface SignupInput {
@@ -210,6 +269,70 @@ export function isOperatorReport(value: unknown): value is OperatorReport {
     && typeof value.reasonCode === 'string'
     && typeof value.reason === 'string'
     && isDateString(value.createdAt)
+}
+
+const SPOT_STATUSES: readonly string[] = ['available', 'occupied', 'in_session', 'stale', 'unknown']
+
+export function isApiSpot(value: unknown): value is ApiSpot {
+  return isRecord(value)
+    && typeof value.id === 'string' && value.id.length > 0
+    && typeof value.section === 'string'
+    && typeof value.number === 'number' && Number.isInteger(value.number)
+    && typeof value.status === 'string' && SPOT_STATUSES.includes(value.status)
+    && (value.observedAt === null || isDateString(value.observedAt))
+    && typeof value.heldByYou === 'boolean'
+}
+
+export function isSpotInventoryPayload(value: unknown): value is { zoneId: string; spots: ApiSpot[]; now?: string | null } {
+  return isRecord(value)
+    && typeof value.zoneId === 'string'
+    && Array.isArray(value.spots)
+    && value.spots.every(isApiSpot)
+    && (value.now === undefined || value.now === null || isDateString(value.now))
+}
+
+const SESSION_STATUSES: readonly string[] = ['active', 'payment_pending', 'completed']
+
+export function isParkingSession(value: unknown): value is ParkingSession {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.zoneId === 'string'
+    && typeof value.zoneName === 'string'
+    && typeof value.spotId === 'string'
+    && typeof value.section === 'string'
+    && typeof value.status === 'string' && SESSION_STATUSES.includes(value.status)
+    && isDateString(value.startedAt)
+    && (value.stoppedAt === null || isDateString(value.stoppedAt))
+    && (value.feeBaht === null || (typeof value.feeBaht === 'number' && Number.isFinite(value.feeBaht)))
+    && (value.completedAt === null || isDateString(value.completedAt))
+    && (value.completion === null || value.completion === 'driver_self_confirmed' || value.completion === 'operator_released')
+    && (value.paymentDeclaredAt === null || isDateString(value.paymentDeclaredAt))
+}
+
+export function isOperatorSpotReport(value: unknown): value is OperatorSpotReport {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.zoneId === 'string'
+    && typeof value.sectionId === 'string'
+    && typeof value.spotNumber === 'number' && Number.isInteger(value.spotNumber)
+    && typeof value.spotId === 'string'
+    && typeof value.available === 'boolean'
+    && isDateString(value.observedAt)
+    && typeof value.source === 'string'
+    && (value.verdict === 'Accepted' || value.verdict === 'Rejected')
+    && typeof value.reasonCode === 'string'
+    && typeof value.reason === 'string'
+    && isDateString(value.createdAt)
+    && (value.releasedSessionId === null || typeof value.releasedSessionId === 'string')
+}
+
+export function isOperatorSpotReportResult(value: unknown): value is OperatorSpotReportResult {
+  return isRecord(value)
+    && Array.isArray(value.reports)
+    && value.reports.every(isOperatorSpotReport)
+    && typeof value.page === 'number' && Number.isInteger(value.page) && value.page > 0
+    && typeof value.pageSize === 'number' && Number.isInteger(value.pageSize) && value.pageSize > 0
+    && typeof value.total === 'number' && Number.isInteger(value.total) && value.total >= 0
 }
 
 export function isOperatorReportResult(value: unknown): value is OperatorReportResult {

@@ -1,175 +1,159 @@
-# MUIC Smart Parking Locator (Team T04)
+# MUIC Smart Parking Locator — "Parkly" (Team T04)
 
-The repository includes a Vue frontend for driver-facing parking availability
-and operator reports, a TypeScript/Express backend API, plus a PostgreSQL
-schema and data rules. The frontend can run against the backend
-(`VITE_USE_MOCK=false`) or against browser mock fixtures.
+A small prototype that lets campus drivers see **simulated** parking-spot availability for two
+MUIC car parks, take a free spot, and finish the session, while parking operators report the
+status of individual spots. **All parking data is simulated or typed in by operators. The app does
+not measure real availability at MUIC and does not process real payments.**
 
-> In development, `VITE_USE_MOCK=true` uses browser fixtures. Mock data is not
-> live parking information; the UI labels manual or simulated API snapshots.
+## Team and purpose
 
-## Team
+| Member | Student ID | GitHub | Main part |
+|---|---|---|---|
+| Milin Amornruttanadecha | _to fill in_ | _to fill in_ | Database (schema, data rules, mock data, DB tests); per-spot reports and parking sessions (DB rules, API, frontend wiring) with AI assistance; testing |
+| Aleksei Petukhov | _to fill in_ | _to fill in_ | _to fill in_ |
+| Pinyada Suthisopha-aphorn | _to fill in_ | _to fill in_ | Figma design, frontend |
 
-| Member | Part |
-|---|---|
-| Milin Amornruttanadecha | Database (schema, data rules, mock data, DB tests) |
-| Aleksei Petukhov | _to fill in_ |
-| Pinyada Suthisopha-aphorn | figma design, front-end |
+- **Intended users:** student/staff drivers looking for a space at the Aditayathorn building car park
+  (ADT, 150 spaces on L1–L3) or the Physics open lot (PHY, 90 spaces in rows A–C); security staff
+  (operators) who walk the car parks.
+- **Problem:** drivers circle full car parks because they cannot tell from outside which one has
+  space, or whether information they see is current.
+
+## Core workflow and scope
+
+```text
+Operator reports spot L2-014 "Available"  →  stored in PostgreSQL (validated by DB rules)
+   →  driver's map refreshes (every 10 s) and shows L2-014 available, zone totals update
+   →  driver confirms L2-014  →  active parking session (spot held for nobody else)
+   →  driver presses Stop → demo fee → pays in own banking app → confirms in Parkly  →  spot released
+      (or: operator reports the spot Available after the car left → session closed by operator)
+```
+
+- **Feature 1 — Operator spot reports:** an operator picks building, section, spot number and
+  Available/Occupied (observation time defaults to the moment of submission). The database accepts
+  or rejects the report and keeps every report for audit; the log shows the verdict and reason.
+- **Feature 2 — Driver availability and spot sessions:** drivers compare the two zones (counts,
+  Available / Full / Stale / Unknown, age of the data), open a zone, choose a fresh available spot
+  on the map and hold it in a parking session until they finish it or an operator releases it.
+- **Important behaviour rules** (enforced in the database, see `database/README.md`):
+  - Only active operators assigned to the zone (or admins) can report; drivers cannot.
+  - A report from the future (> 2 min) or not newer than the latest accepted report for that spot
+    is rejected (a late, older report never overwrites a newer one).
+  - A spot report older than **10 minutes** is stale. Stale or never-reported spots are not
+    counted, cannot be chosen, and a zone is never shown as **Full** unless every spot has fresh
+    information. Stale/Unknown are shown separately from Full.
+  - At most one unfinished session per driver and per spot, also under simultaneous requests.
+  - A session ends only when the driver confirms payment or an operator reports the spot
+    Available (observed after the session started). Closing the browser or time passing does not end it.
+  - Another zone is suggested only if its data is fresh and shows free spaces; otherwise the UI
+    says "No reliable alternative is known".
+- **Simulations and exclusions:** spot data is simulated (`npm run seed:spots`) or entered manually;
+  no sensors, campus feeds or real-time claims. Payment is a static QR plus the driver's own
+  confirmation — the app never verifies a transfer or an amount. No navigation to the space, no
+  camera counting, no crowd reports, no public hosting.
+
+## Setup, run and test
+
+- **Runtime versions:** Node.js ≥ 22.9 (tested with 22.14) and npm 10; Docker Desktop with the
+  `postgres:16` image (or PostgreSQL ≥ 14 installed locally).
+- **Dependencies:** backend — Express 4, pg, zod, argon2, jsonwebtoken, cookie-parser, cors;
+  vitest + supertest for tests. Frontend — Vue 3, Vue Router, Pinia, axios, Tailwind CSS, Vite;
+  vitest, vue-tsc, ESLint. Exact versions are in each `package.json` / `package-lock.json`.
+
+### Install and run (database → backend → frontend)
+
+```bash
+cp .env.example .env                       # root: database password (never commit .env)
+DB_PORT=5434 docker compose up -d          # PostgreSQL 16 on localhost:5434 with schema, rules and seed
+                                           # PowerShell: $env:DB_PORT='5434'; docker compose up -d
+cd backend
+cp .env.example .env                       # set JWT_SECRET; DATABASE_URL already uses port 5434 (match DB_PORT)
+npm install
+npm run seed:demo                          # dev only: password "demo-pass-123" for the seeded accounts
+npm run seed:spots:watch                   # dev only: simulated spot data, kept fresh every 60 s while it runs
+                                           # (in its own terminal; stop it to demonstrate Stale after 10 min)
+npm run dev                                # API on http://localhost:8000/api
+
+cd ../frontend
+cp .env.example .env                       # uses the real API by default (VITE_USE_MOCK=false)
+npm install
+npm run dev                                # open http://localhost:3000
+```
+
+If `docker compose up` fails with "401 Unauthorized" from Docker Hub, sign in to Docker Desktop again, or pull the
+same official image from the AWS mirror: `docker pull public.ecr.aws/docker/library/postgres:16` then
+`docker tag public.ecr.aws/docker/library/postgres:16 postgres:16`.
+
+`docker compose down -v` wipes the database; the next `up` reloads `database/01–04_*.sql`.
+Use two browser profiles (or an incognito window) to be a driver and an operator at the same time.
+
+### Test
+
+```bash
+# database rules (each file runs in a transaction and rolls back)
+docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_data_rules.sql
+docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_spots_sessions.sql
+docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_spots_edge_cases.sql
+
+cd backend && npm run lint && npm test     # unit tests, no database needed
+# concurrency test against a throwaway *_test database (see backend/README.md):
+docker exec muic-parking-db createdb -U parking_admin parking_test
+TEST_DATABASE_URL=postgresql://parking_admin:change_me_locally@localhost:5434/parking_test npm run test:integration
+
+cd ../frontend && npm run type-check && npm run lint && npm test && npm run build
+```
+
+### Sample data and test accounts (development only, all fictional)
+
+| Role | Email | Password |
+|---|---|---|
+| Operator (ADT) | `somchai.boo@muic-parking.mock` | `demo-pass-123` |
+| Operator (PHY) | `wanchai.tho@muic-parking.mock` | `demo-pass-123` |
+| Admin (all zones) | `kittipong.sae@muic-parking.mock` | `demo-pass-123` |
+| Driver | `napat.sri@student.muic-parking.mock` | `demo-pass-123` |
+
+Passwords exist only after `npm run seed:demo`. You can also sign up as a new driver. In frontend
+mock mode (`VITE_USE_MOCK=true`, no backend) the operator login is `operator1@gmail.com` / `123456789`.
 
 ## Repository layout
 
 ```
-muic-smart-parking/
-├── database/          PostgreSQL schema, rules, mock seed data, tests  ← see database/README.md
-├── backend/           Express + TypeScript API  ← see backend/README.md
-├── frontend/          Parkly Vue frontend (driver + operator workflows)
-├── docs/              Reports, diagrams, user-feedback notes
-├── docker-compose.yml Local PostgreSQL with the mock data pre-loaded
-└── .env.example       Copy to .env for local settings (never commit .env)
+database/   PostgreSQL schema, rules, mock seed, spot/session rules, SQL tests  → database/README.md
+backend/    Express + TypeScript API                                             → backend/README.md
+frontend/   Parkly Vue frontend (driver + operator)                              → frontend/README.md
+docs/       Reports, diagrams, user-feedback notes
+AGENTS.md   instructions for AI assistants · PLAN.md plan and progress · EVIDENCE.md checks and decisions
 ```
 
-## Workflow plan and file ownership
-
-The application is intended to work as:
-
-```text
-Browser (frontend) ⇄ Backend API ⇄ PostgreSQL (database)
-```
-
-The frontend must not connect directly to PostgreSQL. The backend receives
-requests from the browser, checks the user and business rules, reads or writes
-the database, then returns a response for the page to display.
-
-### Main user flows
-
-```text
-Driver:   Sign up / log in → view parking zones → view zone details → edit profile
-Operator: Log in → submit an availability report → view report history
-```
-
-Where each role lands after login (`http://localhost:3000`):
-
-| Role | Lands on | Can access | Blocked from |
-|---|---|---|---|
-| Not logged in | `/login` | login, signup | everything else |
-| Driver | `/zones` | zone list, zone details, profile | `/operator/*` (redirected to `/zones`) |
-| Operator / admin | `/operator/update` | submit report, report log | driver pages (redirected to `/operator/update`) |
-
-Drivers sign up in the app; operators and admins are seeded accounts. To try
-both roles, use two browser profiles (or an incognito window) because a
-login replaces the current session.
-
-Reservation, parking-session, and payment flows are out of scope until matching
-backend endpoints are designed and implemented.
+The frontend never talks to PostgreSQL: `Browser ⇄ Backend API ⇄ PostgreSQL`. The API contract is
+`frontend/CONTRACT.md`; screen-by-screen flows are in `frontend/WORKFLOW.md`.
 
 ### Backend file plan
 
-The backend follows this folder and file structure (implemented; see
-[backend/README.md](backend/README.md) for endpoints and setup):
-
 ```text
 backend/
-├── package.json
-├── tsconfig.json
-├── .env.example
-├── README.md
+├── package.json  tsconfig.json  vitest.config.ts  .env.example  README.md
 ├── src/
-│   ├── app.ts
-│   ├── server.ts
-│   ├── config/
-│   │   └── env.ts
-│   ├── db/
-│   │   └── pool.ts
-│   ├── middleware/
-│   │   ├── authenticate.ts
-│   │   ├── authorize.ts
-│   │   └── errorHandler.ts
+│   ├── app.ts                      wires the route groups
+│   ├── server.ts                   starts the API
+│   ├── config/env.ts               validated environment
+│   ├── db/pool.ts                  PostgreSQL pool + transactions
+│   ├── db/seedDemoPasswords.ts     npm run seed:demo (dev only)
+│   ├── db/seedSpotReports.ts       npm run seed:spots (dev only)
+│   ├── middleware/                 authenticate.ts, authorize.ts, errorHandler.ts, asyncHandler.ts
 │   ├── routes/
-│   │   ├── auth/
-│   │   │   ├── auth.routes.ts
-│   │   │   ├── auth.controller.ts
-│   │   │   └── auth.service.ts
-│   │   ├── zones/
-│   │   │   ├── zones.routes.ts
-│   │   │   ├── zones.controller.ts
-│   │   │   └── zones.service.ts
-│   │   └── operatorReports/
-│   │       ├── reports.routes.ts
-│   │       ├── reports.controller.ts
-│   │       └── reports.service.ts
-│   ├── repositories/
-│   │   ├── auth.repository.ts
-│   │   ├── zones.repository.ts
-│   │   └── reports.repository.ts
-│   └── schemas/
-│       ├── auth.schema.ts
-│       ├── zones.schema.ts
-│       └── reports.schema.ts
-└── tests/
-    ├── auth.test.ts
-    ├── zones.test.ts
-    └── reports.test.ts
+│   │   ├── auth/                   auth.routes.ts, auth.controller.ts, auth.service.ts
+│   │   ├── zones/                  zones.routes.ts, zones.controller.ts, zones.service.ts (+ /zones/:id/spots)
+│   │   ├── operatorReports/        reports.* (zone counts), spotReports.* (per-spot reports)
+│   │   └── sessions/               sessions.routes.ts, sessions.controller.ts, sessions.service.ts
+│   ├── repositories/               auth, zones, reports, spotReports, sessions (all SQL lives here)
+│   └── schemas/                    auth, zones, reports, spotReports, sessions (zod input checks)
+└── tests/                          auth, zones, reports, spotReports, sessions (unit) + sessions.integration
 ```
 
-`app.ts` connects the route groups. `server.ts` starts the API. The `routes/`
-files define API endpoints, `services/` contain application rules,
-`repositories/` read and write PostgreSQL data, `schemas/` validate incoming
-data, and `middleware/` handles login, permissions, and errors.
-
-The frontend's API contract is in `frontend/CONTRACT.md`; the backend implements
-it and the contract should be kept in sync with `backend/README.md`. Remaining
-open decisions are listed in `PLAN.md`.
-
-## Getting started
-
-### Run everything (database → backend → frontend)
-
-```bash
-cp .env.example .env                 # root: database password
-docker compose up -d                 # PostgreSQL on localhost:5432
-                                     # port taken? DB_PORT=5434 docker compose up -d
-cd backend
-cp .env.example .env                 # set JWT_SECRET; DATABASE_URL port must match the DB port
-npm install
-npm run seed:demo                    # dev only: demo password "demo-pass-123" for seeded users
-npm run dev                          # API on http://localhost:8000/api
-```
-
-Then, in another terminal, run the frontend (below) with `VITE_USE_MOCK=false`.
-Demo logins: operator `somchai.boo@muic-parking.mock`, admin
-`kittipong.sae@muic-parking.mock`, driver `napat.sri@student.muic-parking.mock`
-(all with `demo-pass-123`), or sign up as a new driver.
-On PowerShell use `$env:DB_PORT='5434'; docker compose up -d` and `copy` instead of `cp`.
-
-### Run the frontend
-
-```bash
-cd frontend
-npm install
-npm run type-check
-npm run lint
-npm test
-npm run build
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000). Configure `frontend/.env`
-from [frontend/.env.example](frontend/.env.example) to point to the backend API
-(see [backend/README.md](backend/README.md) to run it, including `npm run seed:demo`
-for demo logins). Mock mode is available with `VITE_USE_MOCK=true`.
-See [frontend/README.md](frontend/README.md) and
-[frontend/OPEN_QUESTIONS.md](frontend/OPEN_QUESTIONS.md).
-
-### Database setup (optional)
-
-```bash
-git clone https://github.com/<owner>/muic-smart-parking.git
-cd muic-smart-parking
-cp .env.example .env
-docker compose up -d        # database ready on localhost:5432 (override with DB_PORT)
-```
-
-No Docker? See `database/README.md`, option B.
+Routes define endpoints, services hold application rules, repositories read/write PostgreSQL,
+schemas validate input, middleware handles login, permissions and errors. Business rules
+(validation, freshness, status, session conflicts) are in the database, not in TypeScript.
 
 ## How we work with Git
 
@@ -185,3 +169,17 @@ git checkout -b backend/operator-update-endpoint
 git add . && git commit -m "backend: add operator update endpoint"
 git push -u origin backend/operator-update-endpoint   # then open a PR on GitHub
 ```
+
+## Reused work and limitations
+
+- **Reused:** npm libraries listed above (unchanged); Vite + Vue project scaffolding; Tailwind CSS.
+  The UI design is the team's own Figma design. The payment QR image in `frontend/public/` is a
+  static placeholder. Everything in `database/`, `backend/src` and `frontend/src` was written by the
+  team with AI assistance (see EVIDENCE.md "AI use").
+- **Known limitations:**
+  - All availability is simulated or manual; accuracy against real cars is not validated.
+  - Updates reach drivers by polling every 10 s, not instantly.
+  - Payment is a self-declaration with a static QR; nothing is verified.
+  - Spot data goes stale 10 minutes after the last information. Keep `npm run seed:spots:watch` running
+    during a demo (a simulated sensor re-confirming each spot's state), or run `npm run seed:spots` shortly before.
+  - No login rate limiting; no OpenAPI document; the app is designed for a phone-width screen.

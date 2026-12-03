@@ -4,8 +4,6 @@ import { useAuthStore } from './stores/auth'
 import { useParkingStore } from './stores/parking'
 import { routeAccess } from './router/access'
 
-const RESERVATION_ENABLED = import.meta.env.VITE_FEATURE_RESERVATION === 'true'
-  && import.meta.env.VITE_USE_MOCK === 'true'
 const routeDefinitions = [
   { path: '/', redirect: '/login' },
   { path: '/login', component: Screens },
@@ -15,13 +13,10 @@ const routeDefinitions = [
   { path: '/profile', component: Screens },
   { path: '/operator/update', component: Screens },
   { path: '/operator/log', component: Screens },
-  ...(RESERVATION_ENABLED ? [
-    { path: '/zones/:id/spots', component: Screens },
-    { path: '/spots', component: Screens },
-    { path: '/session', component: Screens },
-    { path: '/payment', component: Screens },
-    { path: '/success', component: Screens },
-  ] : []),
+  { path: '/spots', component: Screens },
+  { path: '/session', component: Screens },
+  { path: '/payment', component: Screens },
+  { path: '/success', component: Screens },
   { path: '/:pathMatch(.*)*', redirect: '/login' },
 ]
 

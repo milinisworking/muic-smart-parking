@@ -1,13 +1,9 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { ApiZone, OperatorReport, OperatorSpotReport } from '../api/types'
+import type { ApiSpot, ApiZone, OperatorSpotReport, OperatorSpotReportInput } from '../api/types'
+import { apiAdapter } from '../services/apiAdapter'
 import { apiErrorFrom } from '../api/client'
-import {
-  getOperatorReports,
-  getOperatorSpotReports,
-  submitOperatorReport,
-  submitOperatorSpotReport,
-} from '../services/operator'
+import { getOperatorSpotReports, submitOperatorSpotReport } from '../services/operator'
 import { getZone, getZones } from '../services/zones'
 
 function messageFor(error: unknown): string {
@@ -19,7 +15,10 @@ function messageFor(error: unknown): string {
 
 export const useParkingStore = defineStore('parking', () => {
   const zones = ref<ApiZone[]>([])
-  const entries = ref<OperatorReport[]>([])
+  const spots = ref<ApiSpot[]>([])
+  const spotsZoneId = ref('')
+  const spotsLoading = ref(false)
+  const spotsError = ref('')
   const spotEntries = ref<OperatorSpotReport[]>([])
   const selectedZoneId = ref('')
   const selectedFloor = ref('L1')
@@ -83,17 +82,42 @@ export const useParkingStore = defineStore('parking', () => {
     }
   }
 
+  /** Latest per-spot status with session occupancy already applied by the backend. */
+  async function loadSpots(zoneId: string): Promise<boolean> {
+    if (!zoneId) return false
+    spotsLoading.value = true
+    spotsError.value = ''
+    try {
+      const result = await apiAdapter.zoneSpots(zoneId)
+      spots.value = result.spots
+      spotsZoneId.value = result.zoneId
+      if (selectedSpot.value && !spots.value.some((spot) => spot.id === selectedSpot.value && spot.status === 'available')) {
+        selectedSpot.value = ''
+      }
+      return true
+    } catch (error: unknown) {
+      spotsError.value = messageFor(error)
+      return false
+    } finally {
+      spotsLoading.value = false
+    }
+  }
+
+  function spotFor(spotId: string): ApiSpot | undefined {
+    return spotsZoneId.value === selectedZoneId.value ? spots.value.find((spot) => spot.id === spotId) : undefined
+  }
+
   async function loadReports(): Promise<boolean> {
     reportsLoading.value = true
     reportsError.value = ''
     try {
-      const result = await getOperatorReports({
+      const result = await getOperatorSpotReports({
         page: reportsPage.value,
         pageSize: reportsPageSize.value,
         ...(reportsZoneFilter.value ? { zoneId: reportsZoneFilter.value } : {}),
         ...(reportsStatusFilter.value ? { status: reportsStatusFilter.value } : {}),
       })
-      entries.value = result.reports
+      spotEntries.value = result.reports
       reportsPage.value = result.page
       reportsPageSize.value = result.pageSize
       reportsTotal.value = result.total
@@ -106,41 +130,10 @@ export const useParkingStore = defineStore('parking', () => {
     }
   }
 
-  async function loadSpotReports(): Promise<boolean> {
-    try {
-      spotEntries.value = await getOperatorSpotReports()
-      return true
-    } catch (error: unknown) {
-      reportsError.value = messageFor(error)
-      return false
-    }
-  }
-
-  async function submitSpotReport(input: {
-    zoneId: string
-    sectionId: string
-    spotNumber: number
-    available: boolean
-    observedAt: string
-  }): Promise<OperatorSpotReport> {
+  async function submitSpotReport(input: OperatorSpotReportInput): Promise<OperatorSpotReport> {
     const report = await submitOperatorSpotReport(input)
-    spotEntries.value = [report, ...spotEntries.value]
-    return report
-  }
-
-  async function submitReport(input: {
-    zoneId: string
-    available: number
-    observedAt: string
-    source: string
-  }): Promise<OperatorReport> {
-    const report = await submitOperatorReport(input)
-    if (reportsPage.value === 1) entries.value = [report, ...entries.value].slice(0, reportsPageSize.value)
+    if (reportsPage.value === 1) spotEntries.value = [report, ...spotEntries.value].slice(0, reportsPageSize.value)
     reportsTotal.value += 1
-    const zoneIndex = zones.value.findIndex((zone) => zone.id === report.zoneId)
-    if (report.verdict === 'Accepted' && zoneIndex >= 0) {
-      await loadZones()
-    }
     return report
   }
 
@@ -155,7 +148,10 @@ export const useParkingStore = defineStore('parking', () => {
 
   return {
     zones,
-    entries,
+    spots,
+    spotsZoneId,
+    spotsLoading,
+    spotsError,
     spotEntries,
     selectedZoneId,
     selectedFloor,
@@ -179,10 +175,10 @@ export const useParkingStore = defineStore('parking', () => {
     chooseZone,
     loadZones,
     loadZone,
+    loadSpots,
+    spotFor,
     loadReports,
-    loadSpotReports,
     submitSpotReport,
-    submitReport,
     showToast,
   }
 })
