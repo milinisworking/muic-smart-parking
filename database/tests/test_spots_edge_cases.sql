@@ -157,9 +157,9 @@ SELECT pg_temp.check((SELECT completion = 'OPERATOR_RELEASED' AND fee_baht = 40
                      'E16b the release keeps the driver''s stop time and fee');
 
 -- 7. Clock skew on Stop -------------------------------------------------------
-SELECT pg_temp.check((SELECT stopped_at = '2030-03-04 08:14+07' AND fee_baht = 20
+SELECT pg_temp.check((SELECT stopped_at = '2030-03-04 08:14+07' AND fee_baht = 0
                         FROM stop_session(pg_temp.uid('ed2@test.mock'), '2030-03-04 08:13+07')),
-                     'E17 a stop time before the start is clamped to the start (minimum fee)');
+                     'E17 a stop time before the start is clamped to the start (free first minutes: ฿0)');
 SELECT pg_temp.check((SELECT status = 'COMPLETED' FROM confirm_session_payment(pg_temp.uid('ed2@test.mock'), '2030-03-04 08:20+07')),
                      'E18 driver 2 completes');
 

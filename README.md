@@ -84,7 +84,7 @@ If `docker compose up` fails with "401 Unauthorized" from Docker Hub, sign in to
 same official image from the AWS mirror: `docker pull public.ecr.aws/docker/library/postgres:16` then
 `docker tag public.ecr.aws/docker/library/postgres:16 postgres:16`.
 
-`docker compose down -v` wipes the database; the next `up` reloads `database/01–04_*.sql`.
+`docker compose down -v` wipes the database; the next `up` reloads `database/01–05_*.sql`.
 Use two browser profiles (or an incognito window) to be a driver and an operator at the same time.
 
 ### Test
@@ -94,6 +94,7 @@ Use two browser profiles (or an incognito window) to be a driver and an operator
 docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_data_rules.sql
 docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_spots_sessions.sql
 docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_spots_edge_cases.sql
+docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_demo_fee.sql
 
 cd backend && npm run lint && npm test     # unit tests, no database needed
 # concurrency test against a throwaway *_test database (see backend/README.md):

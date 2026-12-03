@@ -8,9 +8,10 @@ Results marked **PENDING** have not been run yet; nothing below is a predicted r
 Expected outcomes for Phase B were taken from `backend/GUIDE_SCOPE.md`, `frontend/WORKFLOW.md` and the
 team's instructions of 3 Dec (e.g. "two drivers reserving the same spot at the same time: exactly one
 wins"), and written into the test names before the tests were run. All database runs below used
-PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `database/01–04_*.sql`.
+PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `database/01–04_*.sql` (from 4 Dec also `05_demo_fee_free_minutes.sql`).
 
 ### B1. Spot report validation (normal, rejected, boundary)
+
 - Behaviour: only an active operator assigned to the zone (or an admin) can report a spot; future and
   out-of-order reports are rejected and kept for audit; rejected reports never change what drivers see.
 - Expected outcome: assigned operator → `ACCEPTED`; driver, unassigned operator, deactivated operator,
@@ -23,6 +24,7 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
 - Actual result: **pass** (SQL, 7/7 unit tests, live API).
 
 ### B2. Freshness and Stale/Unknown never shown as Full (boundary, controlled clock)
+
 - Expected outcome: a spot report exactly 10:00 old is fresh, 10:01 old is STALE; a never-reported
   spot is UNKNOWN; a zone is FULL only when every spot is fresh and none is free; no free spot plus
   some never-reported spots → UNKNOWN; plus some old spots → STALE; the threshold comes from
@@ -36,6 +38,7 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   two disagreed. Fixed by using the DB status and aligning the fallback; rerun: tests pass.
 
 ### B3. One session per spot and per driver, including simultaneous requests (interaction)
+
 - Expected outcome: a second driver cannot take a held spot (409 `SPOT_TAKEN`); a driver with an
   unfinished session cannot start another (409 `SESSION_EXISTS`); OCCUPIED, STALE, UNKNOWN and inactive
   spots cannot be chosen; the unique index blocks a second session even if the function is bypassed;
@@ -46,11 +49,12 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
 - Actual result: **pass**. Integration test 5/5, repeated 5 times in a row with the same result.
 
 ### B4. Session lifecycle and operator release
-- Expected outcome: an Occupied report does not end a session; an Available report observed *after*
+
+- Expected outcome: an Occupied report does not end a session; an Available report observed _after_
   the session started closes it as `OPERATOR_RELEASED` with operator, time and report recorded; one
-  observed *before* or *exactly at* the start does not; a rejected Available report (unauthorised or
+  observed _before_ or _exactly at_ the start does not; a rejected Available report (unauthorised or
   out-of-order) changes no session at all; Stop fixes the fee (1 h = ฿20, 1 h 1 s = ฿40, a stop time
-  before the start is clamped to the minimum fee) and pressing Stop twice keeps the first stop time;
+  before the start is clamped to the minimum fee; fee rule changed on 4 Dec, see B11) and pressing Stop twice keeps the first stop time;
   operator release of a payment-pending session keeps the driver's fee; payment cannot be confirmed
   before Stop; driver confirmation records `DRIVER_SELF_CONFIRMED` and the declaration time; sessions
   cannot be deleted, restarted after Stop, or changed after completion; a spot keeps the history of
@@ -60,12 +64,14 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
 - Actual result: **pass**.
 
 ### B5. Demo data never releases a held spot
+
 - Expected outcome: `simulate_spot_reports` (`npm run seed:spots`) gives free spots fresh simulated
   reports, skips spots held by a session, and its data goes stale after 10 minutes.
 - Test: SQL 49–51, E46–E50; `npm run seed:spots` on the dev database.
 - Actual result: **pass**; the script reported "ADT: 150 accepted, PHY: 90 accepted, 0 rejected".
 
 ### B6. Live API end-to-end run (real backend + seeded database)
+
 - Steps (scripted HTTP calls as operator `wanchai.tho`, operator `somchai.boo` and two drivers):
   operator reports PHY A-07 Available → driver sees it → driver takes it → second driver 409 → same
   driver cannot take A-08 → only the holder sees "yours" → zone totals equal the map counts →
@@ -87,22 +93,23 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   written down; a recorded walkthrough with a user/proxy is still planned (see User feedback).
 
 ### B7. Do the database tests actually catch mistakes? (mutation testing)
+
 - Method: nine deliberate bugs were planted one at a time in a copy of `04_spots_sessions.sql`, each
   loaded into a throwaway database, and both spot/session test files were run against it.
 
-| Planted bug | Caught by |
-|---|---|
-| Release also when observed exactly at the start (`<` → `<=`) | E11b |
-| Zone FULL even when some spots were never reported | 02, E40 |
-| Same-time report accepted (`<=` → `<` in out-of-order check) | 09 |
-| Unique index on open sessions per spot removed | 31 |
-| Exactly 10:00 old counted as stale (`>` → `>=`) | 11 |
-| Stale/Unknown spots reservable | 24 |
-| Occupied report releases the session | 32b, E09b |
-| Rejected report releases the session | E07b |
-| Session no longer wins over a report | 27, E07b |
-| A finished session no longer counts as fresh information (B8) | 43b, E32 |
-| Heartbeat also re-confirms spots held by a session (B9) | E55 |
+| Planted bug                                                   | Caught by |
+| ------------------------------------------------------------- | --------- |
+| Release also when observed exactly at the start (`<` → `<=`)  | E11b      |
+| Zone FULL even when some spots were never reported            | 02, E40   |
+| Same-time report accepted (`<=` → `<` in out-of-order check)  | 09        |
+| Unique index on open sessions per spot removed                | 31        |
+| Exactly 10:00 old counted as stale (`>` → `>=`)               | 11        |
+| Stale/Unknown spots reservable                                | 24        |
+| Occupied report releases the session                          | 32b, E09b |
+| Rejected report releases the session                          | E07b      |
+| Session no longer wins over a report                          | 27, E07b  |
+| A finished session no longer counts as fresh information (B8) | 43b, E32  |
+| Heartbeat also re-confirms spots held by a session (B9)       | E55       |
 
 - Actual result: **11/11 caught**.
 - Correction found while doing this: some checks combined "do X" and "nothing changed" in one SQL
@@ -112,6 +119,7 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   session" bug is only caught because of this fix.
 
 ### B8. Data is current right after every change (found by Milin testing the website, 3 Dec)
+
 - Observation: as a driver, took a spot; as an operator, reported that spot Available. The driver
   app returned to the zone list (intended), but the zone showed **"Stale — Information is out of
   date"** instead of the current availability.
@@ -134,6 +142,7 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   mutation 10/10).
 
 ### B9. Spots used in earlier tests must not show "Old data" (found by Milin, 3 Dec)
+
 - Observation: Physics A-02 and A-03, used earlier by two driver accounts, showed "Old data" while
   every other spot looked current (mock mode).
 - Cause: untouched mock spots followed an always-current simulated baseline, but spots touched by a
@@ -155,6 +164,7 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   (`docker exec muic-parking-db createdb -U parking_admin parking_test`), then 40/40 passed.
 
 ### B10. Different accounts in one browser stay separate (found by Milin in multi-user demo testing, 4 Dec)
+
 - Observation (Milin's report): "when we demo and use many accounts (like I login with many users
   simulating when many people using the website/app) and when one user chooses a parking lot the
   other also links to the same account and same parking lot." With several accounts logged in in
@@ -179,21 +189,49 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   user data, and one driver choosing a spot no longer gave that spot or session to the other
   accounts — **pass**. The individual steps were not written down.
 
+### B11. First 5 minutes free, then ฿20 per started hour (Milin, 4 Dec)
+
+- Observation (Milin): a session stopped before 5 minutes had passed already cost ฿20; it should be ฿0.
+- Decision (Milin, 4 Dec): the first 5 minutes are free; from 5 min 1 s the driver pays ฿20 per
+  started hour, counted from the start of the session. The old rule was "฿20 per started hour,
+  minimum one hour".
+- Expected outcome (written before the change): 0 s, 4:59 and exactly 5:00 → ฿0; 5:01 → ฿20; exactly
+  1:00:00 → ฿20; 1:00:01 → ฿40; 2:00:00 → ฿40; 2:00:01 → ฿60; 2:30:00 → ฿60; a stop time before the
+  start is clamped to the start → ฿0; the free minutes and the hourly price come from `system_setting`;
+  a ฿0 session still goes through Stop → confirm like any other; an operator release within 5 minutes
+  records ฿0; the mock fee gives the same amounts.
+- Change: `database/05_demo_fee_free_minutes.sql` adds the setting `demo_fee_free_minutes` = 5 and
+  replaces `demo_fee()` (same signature, so `stop_session()` and the operator-release trigger use it
+  unchanged); the mock fee in `frontend/src/mock/api.ts` follows the same rule.
+- Test: new `database/tests/test_demo_fee.sql` (F01–F25b, 26 checks); `frontend/src/mock/fee.test.ts`
+  (10 tests, same boundaries). Old checks that asserted the one-hour minimum were updated: 34 (release
+  after 2½ min → ฿0), 45 (0 s → ฿0), E17 (stop before start → ฿0). The integration test now loads 05.
+- Actual result (4 Dec, clean throwaway database with 01–05): SQL 31 + 59 + 64 + 26 **pass**; the new
+  test failed before 05 was loaded (F01), as expected. Mutation: free limit `<=` → `<` caught by F03;
+  free minutes cost ฿20 caught by F01; `ceil` → `floor` caught by F04 — **3/3 caught**. Backend lint,
+  36 unit tests, build and integration 5/5 **pass**; frontend type-check, 37 tests, build **pass**,
+  lint 0 errors (525 warnings, unchanged).
+- Note: 05 was also applied to the dev database `parking`. There, `test_spots_edge_cases.sql` stops
+  at E46 (seed:spots coverage), which passes on a clean database. This looks like leftover dev data
+  rather than the fee change, but it has not been investigated.
+- Manual check in the browser by Milin (4 Dec) around the 5-minute mark (Stop within 5 minutes
+  shows ฿0, after 5 minutes ฿20): **pass**.
+
 ### Check summary (3 Dec, after Phase B)
 
-| Check | Command | Result |
-|---|---|---|
-| Zone-count rules | `database/tests/test_data_rules.sql` | 31 PASS |
-| Spot/session rules | `database/tests/test_spots_sessions.sql` | 59 PASS |
-| Spot/session edge cases | `database/tests/test_spots_edge_cases.sql` | 64 PASS |
-| Mutation testing of `04_spots_sessions.sql` | 11 planted bugs | 11 caught |
-| Backend type-check | `cd backend && npm run lint` | pass |
-| Backend tests (unit + real-DB integration) | `cd backend && npm test` with `TEST_DATABASE_URL` set | 40 passed (35 unit + 5 integration) |
-| Integration repeated | `npm run test:integration` × 5 | 5/5 runs pass |
-| Live API end-to-end | scripted HTTP run (B6, B8) | 35/35 pass |
-| Frontend ⇄ API contract | live responses through frontend guards | 15/15 pass |
-| Frontend type-check / tests / build | `npm run type-check`, `npm test`, `npm run build` | pass; 27 tests |
-| Frontend lint | `npm run lint` | 0 errors, 525 warnings (template formatting style; 506 before this change) |
+| Check                                       | Command                                               | Result                                                                     |
+| ------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------- |
+| Zone-count rules                            | `database/tests/test_data_rules.sql`                  | 31 PASS                                                                    |
+| Spot/session rules                          | `database/tests/test_spots_sessions.sql`              | 59 PASS                                                                    |
+| Spot/session edge cases                     | `database/tests/test_spots_edge_cases.sql`            | 64 PASS                                                                    |
+| Mutation testing of `04_spots_sessions.sql` | 11 planted bugs                                       | 11 caught                                                                  |
+| Backend type-check                          | `cd backend && npm run lint`                          | pass                                                                       |
+| Backend tests (unit + real-DB integration)  | `cd backend && npm test` with `TEST_DATABASE_URL` set | 40 passed (35 unit + 5 integration)                                        |
+| Integration repeated                        | `npm run test:integration` × 5                        | 5/5 runs pass                                                              |
+| Live API end-to-end                         | scripted HTTP run (B6, B8)                            | 35/35 pass                                                                 |
+| Frontend ⇄ API contract                     | live responses through frontend guards                | 15/15 pass                                                                 |
+| Frontend type-check / tests / build         | `npm run type-check`, `npm test`, `npm run build`     | pass; 27 tests                                                             |
+| Frontend lint                               | `npm run lint`                                        | 0 errors, 525 warnings (template formatting style; 506 before this change) |
 
 Environment note: Docker Hub refused to download `postgres:16` on the dev PC (401 Unauthorized from
 Docker Desktop's sign-in). The identical official image was pulled from the AWS public mirror
@@ -201,18 +239,19 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 
 ### Phase A checks (zone-count prototype, before 3 Dec)
 
-| Check | Result |
-|---|---|
-| `database/tests/test_data_rules.sql` | 31 checks pass (count below 0 / above capacity, 1 → 0 spaces, late older report, same-time report, 10:00 fresh vs 10:01 stale, threshold from settings, authorisation, future time, append-only, recommendation) |
-| Backend `lint`, `build`, `test` | pass; 14 of 14 tests |
-| Frontend `type-check`, `build`, `test` | pass; 9 of 9 tests |
-| Live API smoke test vs seeded PostgreSQL | login, me, logout, signup, PATCH, zones, accepted and rejected reports, history filters, 401/403/409 |
-| Role scoping | ADMIN 122 reports vs. ADT operator 78; PHY operator sees only zone 2; SYSTEM account login 401 |
-| Browser run, real mode | operator login → submit → report log with accepted and rejected rows; driver signup → zones → zone detail → profile saved after reload; driver redirected from `/operator/*` |
+| Check                                    | Result                                                                                                                                                                                                           |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `database/tests/test_data_rules.sql`     | 31 checks pass (count below 0 / above capacity, 1 → 0 spaces, late older report, same-time report, 10:00 fresh vs 10:01 stale, threshold from settings, authorisation, future time, append-only, recommendation) |
+| Backend `lint`, `build`, `test`          | pass; 14 of 14 tests                                                                                                                                                                                             |
+| Frontend `type-check`, `build`, `test`   | pass; 9 of 9 tests                                                                                                                                                                                               |
+| Live API smoke test vs seeded PostgreSQL | login, me, logout, signup, PATCH, zones, accepted and rejected reports, history filters, 401/403/409                                                                                                             |
+| Role scoping                             | ADMIN 122 reports vs. ADT operator 78; PHY operator sees only zone 2; SYSTEM account login 401                                                                                                                   |
+| Browser run, real mode                   | operator login → submit → report log with accepted and rejected rows; driver signup → zones → zone detail → profile saved after reload; driver redirected from `/operator/*`                                     |
 
 ## Review decisions
 
 ### 3 Dec review of the whole repository (Claude Code, checked by the team)
+
 - **Operator → driver workflow broken in real-API mode.** Commit `0f98c0e` replaced the zone-count
   operator form with a per-spot form whose submit button is disabled when `VITE_USE_MOCK=false`, so
   operators could not submit anything to the API. Decision: implement per-spot reports end to end
@@ -229,19 +268,20 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 
 ### Problems faced while developing and testing (3 Dec, Milin Amornruttanadecha)
 
-| Problem | What happened | How it was solved |
-|---|---|---|
-| Main workflow broken in real-API mode | The per-spot operator form could not submit to the API, so operators could not update anything | Implemented per-spot reports and sessions end to end (Phase B) |
-| Docker could not download PostgreSQL | `docker compose up` failed: Docker Hub "401 Unauthorized" (Docker Desktop sign-in) | Pulled the same official image from the AWS public mirror and tagged it `postgres:16`; `docker-compose.yml` unchanged; workaround documented in README |
-| Port clash with the PC's own PostgreSQL 12 | Port 5432 is taken by a local PostgreSQL 12, so a backend using `localhost:5432` talks to the wrong database | Project DB runs in Docker on 5434; Milin changed `backend/.env.example` to use port 5434 |
-| Website tested in mock mode by mistake | `frontend/.env` had `VITE_USE_MOCK=true` (the old default), so the website did not use the backend or database | Milin made the real API the default in `frontend/.env.example` (`VITE_USE_MOCK=false`); docs updated |
-| Zone showed "Stale" right after a spot was released | See B8 | Finished sessions count as fresh information; mock follows the DB rules |
-| Used spots showed "Old data" | See B9 | Simulated sensor heartbeat (`npm run seed:spots:watch`) |
-| Some SQL tests could never fail | See B7 | Split into two statements; mutation testing |
-| Several demo accounts became the same user (4 Dec) | Logged in with many accounts to simulate many people; one driver choosing a spot made the other accounts show the same account and the same session | See B10: login returns a per-tab token that the API prefers over the shared cookie; Milin retested with several accounts and they stay separate |
-| Integration test failed: "database parking_test does not exist" | The Docker database had been recreated (`down -v`), which also deletes `parking_test` | Recreated it with `createdb`; documented in backend README |
+| Problem                                                         | What happened                                                                                                                                       | How it was solved                                                                                                                                      |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Main workflow broken in real-API mode                           | The per-spot operator form could not submit to the API, so operators could not update anything                                                      | Implemented per-spot reports and sessions end to end (Phase B)                                                                                         |
+| Docker could not download PostgreSQL                            | `docker compose up` failed: Docker Hub "401 Unauthorized" (Docker Desktop sign-in)                                                                  | Pulled the same official image from the AWS public mirror and tagged it `postgres:16`; `docker-compose.yml` unchanged; workaround documented in README |
+| Port clash with the PC's own PostgreSQL 12                      | Port 5432 is taken by a local PostgreSQL 12, so a backend using `localhost:5432` talks to the wrong database                                        | Project DB runs in Docker on 5434; Milin changed `backend/.env.example` to use port 5434                                                               |
+| Website tested in mock mode by mistake                          | `frontend/.env` had `VITE_USE_MOCK=true` (the old default), so the website did not use the backend or database                                      | Milin made the real API the default in `frontend/.env.example` (`VITE_USE_MOCK=false`); docs updated                                                   |
+| Zone showed "Stale" right after a spot was released             | See B8                                                                                                                                              | Finished sessions count as fresh information; mock follows the DB rules                                                                                |
+| Used spots showed "Old data"                                    | See B9                                                                                                                                              | Simulated sensor heartbeat (`npm run seed:spots:watch`)                                                                                                |
+| Some SQL tests could never fail                                 | See B7                                                                                                                                              | Split into two statements; mutation testing                                                                                                            |
+| Several demo accounts became the same user (4 Dec)              | Logged in with many accounts to simulate many people; one driver choosing a spot made the other accounts show the same account and the same session | See B10: login returns a per-tab token that the API prefers over the shared cookie; Milin retested with several accounts and they stay separate        |
+| Integration test failed: "database parking_test does not exist" | The Docker database had been recreated (`down -v`), which also deletes `parking_test`                                                               | Recreated it with `createdb`; documented in backend README                                                                                             |
 
 ### Phase B design decisions
+
 - **E1. Rules in SQL** (`04_spots_sessions.sql`), same reason as D4 below; the API maps DB error codes
   PS001–PS007 to HTTP. Evidence: `backend/src/routes/sessions/sessions.service.ts`.
 - **E2. Concurrency guaranteed by the database:** row lock on the spot in `start_session` and in the
@@ -259,6 +299,7 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
   device, or an operator release is always reflected.
 
 ### Phase A decisions (backend, kept from the earlier record)
+
 - **D1.** Three tiers: browser → API → PostgreSQL; the frontend never touches the DB.
 - **D2.** Follow the README backend file plan (routes/controller/service, repositories, schemas, middleware).
 - **D3.** Express + TypeScript; `zod`, `pg`, `argon2`, `jsonwebtoken`, `vitest` + `supertest`.
@@ -283,6 +324,7 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 _Each member writes their own entry. These are intentionally left for the members to complete._
 
 ### Milin Amornruttanadecha
+
 - My technical contribution:
   - **Database (Phase A):** designed the `parking` schema, the report-validation trigger, the
     freshness/status function with a controlled clock (`zone_availability(p_now)`), the
@@ -340,6 +382,7 @@ _Each member writes their own entry. These are intentionally left for the member
   their regression tests); "Problems faced" table.
 
 ### Aleksei Petukhov
+
 - My technical contribution: _to fill in_
 - References: _commits / files_
 - What I inspected: _to fill in_
@@ -347,6 +390,7 @@ _Each member writes their own entry. These are intentionally left for the member
 - Supporting evidence: _to fill in_
 
 ### Pinyada Suthisopha-aphorn
+
 - My technical contribution: _to fill in_
 - References: _commits / files_
 - What I inspected: _to fill in_

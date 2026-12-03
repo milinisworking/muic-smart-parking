@@ -14,7 +14,7 @@ services:
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
-      - ./database:/docker-entrypoint-initdb.d:ro   # runs 01_..04_ in order (tests/ is skipped)
+      - ./database:/docker-entrypoint-initdb.d:ro   # runs 01_..05_ in order (tests/ is skipped)
       - pgdata:/var/lib/postgresql/data
 volumes:
   pgdata:

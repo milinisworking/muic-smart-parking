@@ -11,9 +11,11 @@ PostgreSQL 14+ (tested on 16). Everything lives in the schema `parking`.
 | `02_rules.sql` | Data rules: report validation, freshness, recommendation |
 | `03_seed.sql` | Mock data: 2 zones, 240 slots + sensors, 36 users, 32 vehicles, one simulated morning |
 | `04_spots_sessions.sql` | Per-spot reports, parking sessions, spot inventory, zone totals from spots, session functions, `seed:spots` helper |
+| `05_demo_fee_free_minutes.sql` | Demo fee: first 5 minutes free, then ฿20 per started hour (replaces `demo_fee()` from 04) |
 | `tests/test_data_rules.sql` | 31 automatic checks from the instructor's feedback (rolls back, changes nothing) |
 | `tests/test_spots_sessions.sql` | 59 checks for spot reports and sessions with a controlled clock (rolls back, changes nothing) |
 | `tests/test_spots_edge_cases.sql` | 64 edge-case checks: exact boundaries, rejected actions change nothing, history, constraints, invariants, seed layout |
+| `tests/test_demo_fee.sql` | 26 checks for the demo fee: 5:00 vs 5:01, hour boundaries, settings, ฿0 sessions through Stop/confirm and operator release |
 
 ## Entity–relationship diagram
 
@@ -147,7 +149,7 @@ docker exec -it muic-parking-db psql -U parking_admin -d parking
 ```
 
 **Option B: installed PostgreSQL / pgAdmin.** Create a database called `parking`, then run
-`01_schema.sql`, `02_rules.sql`, `03_seed.sql`, `04_spots_sessions.sql` in that order (pgAdmin: Query Tool → open file → ▶).
+`01_schema.sql`, `02_rules.sql`, `03_seed.sql`, `04_spots_sessions.sql`, `05_demo_fee_free_minutes.sql` in that order (pgAdmin: Query Tool → open file → ▶).
 
 Re-running the four files rebuilds everything from scratch, and the result is always the same data.
 
@@ -159,7 +161,8 @@ psql -U parking_admin -d parking -v ON_ERROR_STOP=1 -f database/tests/test_data_
 ```
 
 You should see 31 `PASS` lines and `ALL TESTS PASSED`. Run `tests/test_spots_sessions.sql` and
-`tests/test_spots_edge_cases.sql` the same way for the spot/session rules.
+`tests/test_spots_edge_cases.sql` the same way for the spot/session rules, and
+`tests/test_demo_fee.sql` for the demo fee.
 
 ## Per-spot reports and parking sessions (`04_spots_sessions.sql`)
 
@@ -189,8 +192,9 @@ Only `AVAILABLE` can be chosen.
 (some spots have old data) or `UNKNOWN`. Missing data is never turned into FULL.
 
 **Sessions** (`parking_session`): confirming a spot creates an `ACTIVE` session →
-`PAYMENT_PENDING` after Stop (demo fee ฿20 per started hour, minimum one hour, from
-`system_setting.demo_fee_baht_per_hour`) → `COMPLETED`.
+`PAYMENT_PENDING` after Stop (demo fee from `05_demo_fee_free_minutes.sql`: ฿0 up to and
+including the first 5 minutes, then ฿20 per started hour counted from the start — 5:01 → ฿20,
+1:00:01 → ฿40; settings `demo_fee_free_minutes` and `demo_fee_baht_per_hour`) → `COMPLETED`.
 
 * At most one unfinished session per driver and per spot: checked under a row lock in
   `start_session()`, and guaranteed by the partial unique indexes

@@ -184,7 +184,7 @@ SELECT pg_temp.check((SELECT status = 'COMPLETED' AND completion = 'OPERATOR_REL
                              AND completed_by = pg_temp.uid('sop.a@test.mock')
                              AND completed_by_report IS NOT NULL
                              AND payment_declared_at = '2030-01-07 08:09+07'
-                             AND fee_baht = 20
+                             AND fee_baht = 0  -- 08:06 -> 08:08:30 is inside the free first 5 minutes
                         FROM parking_session WHERE driver_id = pg_temp.uid('sdrv1@test.mock')),
                      '34 operator Available report closes the session as OPERATOR_RELEASED with who/when');
 SELECT pg_temp.check(pg_temp.spot('T-01', '2030-01-07 08:09:30+07') = 'AVAILABLE',
@@ -234,8 +234,8 @@ SELECT pg_temp.check((SELECT status = 'COMPLETED' FROM confirm_session_payment(p
 SELECT pg_temp.fails_with($$ SELECT stop_session(pg_temp.uid('sdrv2@test.mock'), '2030-01-07 09:21+07') $$,
                           'PS006', '44 no unfinished session after completion');
 SELECT pg_temp.check(demo_fee('2030-01-07 08:00+07', '2030-01-07 09:00:01+07') = 40
-                     AND demo_fee('2030-01-07 08:00+07', '2030-01-07 08:00+07') = 20,
-                     '45 fee is per started hour with a one-hour minimum');
+                     AND demo_fee('2030-01-07 08:00+07', '2030-01-07 08:00+07') = 0,
+                     '45 fee is per started hour; the first 5 minutes are free (details: test_demo_fee.sql)');
 
 -- 8. Audit protection ------------------------------------------------------
 SELECT pg_temp.fails_with($$ UPDATE spot_report SET reported_state = 'OCCUPIED' $$,

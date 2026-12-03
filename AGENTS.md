@@ -26,8 +26,9 @@ Vue frontend (frontend/) ⇄ Express/TypeScript API (backend/) ⇄ PostgreSQL 16
 | Schema, enums | `database/01_schema.sql` |
 | Zone-count rules (validation, freshness, recommendation) | `database/02_rules.sql` |
 | Spot reports, sessions, spot inventory, zone totals from spots | `database/04_spots_sessions.sql` |
+| Demo fee (first 5 min free, then ฿20 per started hour) | `database/05_demo_fee_free_minutes.sql` |
 | Seed/mock data | `database/03_seed.sql` |
-| DB tests (controlled clock) | `database/tests/test_data_rules.sql`, `test_spots_sessions.sql`, `test_spots_edge_cases.sql` |
+| DB tests (controlled clock) | `database/tests/test_data_rules.sql`, `test_spots_sessions.sql`, `test_spots_edge_cases.sql`, `test_demo_fee.sql` |
 | Backend layering | `backend/src/routes/**` → `*.service.ts` → `backend/src/repositories/*` → pg |
 | Backend tests | `backend/tests/*.test.ts` (mocked repos), `backend/tests/sessions.integration.test.ts` (real DB) |
 
@@ -58,11 +59,12 @@ Vue frontend (frontend/) ⇄ Express/TypeScript API (backend/) ⇄ PostgreSQL 16
 ## Commands
 
 ```bash
-DB_PORT=5434 docker compose up -d          # Postgres 16 with database/01–04 loaded (port 5434 on the dev PC)
+DB_PORT=5434 docker compose up -d          # Postgres 16 with database/01–05 loaded (port 5434 on the dev PC)
 docker compose down -v                     # wipe DB (next up reloads the SQL files)
 docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_data_rules.sql
 docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_spots_sessions.sql
 docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_spots_edge_cases.sql
+docker exec -i muic-parking-db psql -U parking_admin -d parking -v ON_ERROR_STOP=1 < database/tests/test_demo_fee.sql
 cd backend  && npm install && npm run lint && npm test && npm run build
 cd backend  && npm run test:integration    # needs TEST_DATABASE_URL to a *_test database
 cd backend  && npm run seed:demo && npm run dev   # plus npm run seed:spots:watch in another terminal

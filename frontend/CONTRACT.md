@@ -246,8 +246,9 @@ Session object:
 }
 ```
 
-`status`: `active` → `payment_pending` (after Stop; `feeBaht` fixed: ฿20 per started hour,
-minimum ฿20) → `completed`. `completion`: `driver_self_confirmed` or `operator_released`.
+`status`: `active` → `payment_pending` (after Stop; `feeBaht` fixed: ฿0 for the first 5 minutes,
+then ฿20 per started hour from the start, so 5:01 → ฿20 and 1:00:01 → ฿40; a ฿0 session is still
+stopped and confirmed the same way) → `completed`. `completion`: `driver_self_confirmed` or `operator_released`.
 `paymentDeclaredAt` records a manual demo declaration only — never a verified payment.
 
 | Method | Path | Success | Errors |

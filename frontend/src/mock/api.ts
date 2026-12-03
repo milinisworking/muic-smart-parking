@@ -21,6 +21,7 @@ const MOCK_USERS_KEY = 'parkly-mock-users'
 const MOCK_SPOT_REPORTS_KEY = 'parkly-mock-spot-reports-v2'
 const MOCK_SESSIONS_KEY = 'parkly-mock-sessions'
 const MOCK_FEE_PER_HOUR = 20
+const MOCK_FEE_FREE_SECONDS = 5 * 60
 const MOCK_PROFILES_KEY = 'parkly-mock-profiles'
 const MOCK_OPERATOR_EMAIL = 'operator1@gmail.com'
 const MOCK_OPERATOR_PASSWORD = '123456789'
@@ -419,9 +420,12 @@ export async function mockZoneSpots(zoneId: string): Promise<SpotInventory> {
   return { zoneId, spots: buildMockSpots(zone, user.email, now), serverNow: now }
 }
 
-function mockFee(startedAt: string, stoppedAt: string): number {
-  const hours = Math.ceil((Date.parse(stoppedAt) - Date.parse(startedAt)) / 3_600_000)
-  return Math.max(1, hours) * MOCK_FEE_PER_HOUR
+// Same rule as demo_fee() in database/05_demo_fee_free_minutes.sql: the first 5 minutes are free,
+// then ฿20 per started hour counted from the start. Used only in mock mode.
+export function mockFee(startedAt: string, stoppedAt: string): number {
+  const ms = Math.max(0, Date.parse(stoppedAt) - Date.parse(startedAt))
+  if (ms <= MOCK_FEE_FREE_SECONDS * 1000) return 0
+  return Math.ceil(ms / 3_600_000) * MOCK_FEE_PER_HOUR
 }
 
 export async function mockCurrentSession(): Promise<ParkingSession | null> {
