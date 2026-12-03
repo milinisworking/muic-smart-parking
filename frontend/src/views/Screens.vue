@@ -46,7 +46,15 @@ const isProfile = computed(() => screen.value === '/profile')
 const isOperatorUpdate = computed(() => screen.value === '/operator/update')
 const isOperatorLog = computed(() => screen.value === '/operator/log')
 const isDriver = computed(() => authStore.sessionRole === 'driver')
+const parkingMapReadOnly = computed(() => isDriver.value && (!sessionStore.loaded || sessionStore.session !== null))
 const zoneHeader = computed(() => isZones.value)
+const headerBackRoute = computed(() => {
+  if (isSignup.value) return '/login'
+  if (isOperatorUpdate.value) return '/operator/log'
+  if (isOperatorLog.value) return '/operator/update'
+  if (isZoneDetail.value || isSpots.value || isSession.value || isPayment.value || isProfile.value) return '/zones'
+  return null
+})
 
 const email = ref('')
 const password = ref('')
@@ -204,7 +212,8 @@ async function pollCurrentScreen(): Promise<void> {
     succeeded = await store.loadZone(route.params.id)
   } else if (isSpots.value) {
     if (!store.zonesLoaded) await store.loadZones()
-    succeeded = await store.loadSpots(store.selectedZoneId)
+    const [spotsOk, sessionOk] = await Promise.all([store.loadSpots(store.selectedZoneId), loadSession()])
+    succeeded = spotsOk && sessionOk
   } else if (isSession.value || isPayment.value) {
     succeeded = await loadSession()
     await syncSessionRoute()
@@ -297,8 +306,16 @@ function openSpotMap() {
   void router.push('/spots')
 }
 
+function viewCurrentSession() {
+  void router.push(sessionStore.session?.status === 'payment_pending' ? '/payment' : '/session')
+}
+
+function navigateBack() {
+  if (headerBackRoute.value) void router.push(headerBackRoute.value)
+}
+
 async function confirmSpot() {
-  if (!store.selectedSpot || confirmingSpot.value) return
+  if (!store.selectedSpot || confirmingSpot.value || parkingMapReadOnly.value) return
   confirmingSpot.value = true
   try {
     // The backend re-checks availability and both "one unfinished session" rules atomically.
@@ -440,7 +457,7 @@ function zoneName(zoneId: string): string {
 }
 
 function selectSpot(spot: ParkingSpot) {
-  if (isSpotAvailable(spot) && store.selectedZone) store.selectedSpot = spot.id
+  if (!parkingMapReadOnly.value && isSpotAvailable(spot) && store.selectedZone) store.selectedSpot = spot.id
 }
 
 // Only a fresh "available" spot that nobody holds can be chosen; stale/unknown/reserved/occupied cannot.
@@ -568,15 +585,25 @@ onBeforeUnmount(() => {
 <template>
   <main class="screen">
     <header class="screen-header">
-      <h1 v-if="zoneHeader" class="page-title">Choose your parking spot</h1>
-      <div v-else>
-        <div class="brand">MAHIDOL PARKING</div>
-        <div class="brand-sub">PARKING, SIMPLIFIED</div>
+      <div class="header-left">
+        <button
+          v-if="headerBackRoute"
+          type="button"
+          class="icon-link"
+          :aria-label="isOperatorUpdate ? 'Go to report log' : 'Go back'"
+          @click="navigateBack"
+        >
+          ‹
+        </button>
+        <h1 v-if="zoneHeader" class="page-title">Choose your parking spot</h1>
+        <div v-else>
+          <div class="brand">MAHIDOL PARKING</div>
+          <div class="brand-sub">PARKING, SIMPLIFIED</div>
+        </div>
       </div>
       <div class="header-right">
         <span v-if="showSimulationBadge" class="simulation">SIMULATION</span>
         <RouterLink v-if="isZones || isZoneDetail" to="/profile" class="icon-link" aria-label="Profile">◉</RouterLink>
-        <RouterLink v-if="isOperatorUpdate || isOperatorLog" to="/operator/log" class="icon-link" aria-label="Operator log">▤</RouterLink>
       </div>
     </header>
 
@@ -647,15 +674,31 @@ onBeforeUnmount(() => {
         You are parked at {{ sessionStore.session.spotId }} ({{ sessionStore.session.zoneName }}).
       </div>
       <div v-if="isDriver" class="bottom-action">
-        <BaseButton v-if="sessionStore.session" @click="router.push(sessionStore.session.status === 'payment_pending' ? '/payment' : '/session')">View my parking session</BaseButton>
-        <BaseButton v-else :disabled="!selectedZone.id" @click="openSpotMap">Select Parking Spot</BaseButton>
+        <template v-if="sessionStore.session">
+          <BaseButton @click="viewCurrentSession">
+            View my parking session
+          </BaseButton>
+          <BaseButton
+            variant="secondary"
+            :disabled="!selectedZone.id"
+            @click="openSpotMap"
+          >
+            View parking map
+          </BaseButton>
+        </template>
+        <BaseButton
+          v-else
+          :disabled="!selectedZone.id"
+          @click="openSpotMap"
+        >
+          Select Parking Spot
+        </BaseButton>
       </div>
     </section>
 
     <section v-else-if="isZoneDetail" class="screen-content">
       <div class="mb-3 flex items-start justify-between">
         <div><h1 class="page-title">Zone Detail</h1><p class="page-subtitle">{{ routeZone?.name }}</p></div>
-        <button class="text-link text-xs" @click="router.push('/zones')">‹ Back</button>
       </div>
       <div v-if="store.zoneDetailLoading && !hasRouteZone" class="loading-skeleton" aria-label="Loading zone details" />
       <div v-else-if="store.zoneDetailError" class="ui-card text-center">
@@ -682,11 +725,44 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="['manual', 'simulated'].includes(routeZone.source.toLowerCase())" class="disclaimer">Availability is based on {{ routeZone.source }} reports and may not be current.</p>
       </template>
-      <div class="bottom-action"><BaseButton variant="primary" @click="router.push('/zones')">Cancel</BaseButton></div>
+      <div class="bottom-action grid gap-2">
+        <BaseButton
+          v-if="isDriver"
+          variant="primary"
+          :disabled="!hasRouteZone"
+          @click="openSpotMap"
+        >
+          {{ sessionStore.session ? 'View parking map' : 'Select Parking Spot' }}
+        </BaseButton>
+        <BaseButton
+          variant="secondary"
+          @click="router.push('/zones')"
+        >
+          Back to zones
+        </BaseButton>
+      </div>
     </section>
 
     <section v-else-if="isSpots" class="screen-content">
-      <div class="mb-4 flex items-start justify-between"><div><h1 class="page-title">Select a Spot</h1><p class="page-subtitle">{{ selectedZone.name }}</p></div><button class="text-link text-lg" aria-label="Back to zones" @click="router.push('/zones')">‹</button></div>
+      <div class="mb-4 flex items-start justify-between">
+        <div>
+          <h1 class="page-title">{{ parkingMapReadOnly ? 'Parking Map' : 'Select a Spot' }}</h1>
+          <p class="page-subtitle">{{ selectedZone.name }}</p>
+        </div>
+      </div>
+      <p
+        v-if="parkingMapReadOnly"
+        class="suggestion"
+        role="status"
+      >
+        <template v-if="sessionStore.session">
+          Viewing only. You already have a parking session at {{ sessionStore.session.zoneName }}.
+          You can check this map but cannot start another session.
+        </template>
+        <template v-else>
+          Checking your parking session. Spot selection is disabled until the check finishes.
+        </template>
+      </p>
       <div class="spot-section-tabs" role="tablist" :aria-label="selectedZone.name + ' parking areas'">
         <button
           v-for="section in spotSections"
@@ -718,7 +794,7 @@ onBeforeUnmount(() => {
             :key="spot.id"
             class="parking-spot"
             :class="spotClass(spot)"
-            :disabled="!isSpotAvailable(spot)"
+            :disabled="parkingMapReadOnly || !isSpotAvailable(spot)"
             :aria-label="`${spot.label}: ${spotLabel(spot)}`"
             @click="selectSpot(spot)"
           >
@@ -732,7 +808,7 @@ onBeforeUnmount(() => {
             :key="spot.id"
             class="parking-spot"
             :class="spotClass(spot)"
-            :disabled="!isSpotAvailable(spot)"
+            :disabled="parkingMapReadOnly || !isSpotAvailable(spot)"
             :aria-label="`${spot.label}: ${spotLabel(spot)}`"
             @click="selectSpot(spot)"
           >
@@ -750,7 +826,21 @@ onBeforeUnmount(() => {
         <div><strong>{{ store.selectedSpot || 'Choose a spot' }}</strong><small>{{ activeSpotSection.label }}<template v-if="selectedPillar"> · Pillar {{ String(selectedPillar).padStart(spotNumberDigits, '0') }}</template></small></div>
         <div class="text-right"><span class="font-semibold">{{ new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }}</span><small>{{ new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) }}</small></div>
       </div>
-      <div class="bottom-action"><BaseButton :disabled="!store.selectedSpot || confirmingSpot" @click="confirmSpot">{{ confirmingSpot ? 'Starting session…' : 'Confirm Parking Spot' }}</BaseButton></div>
+      <div class="bottom-action">
+        <BaseButton
+          v-if="parkingMapReadOnly && sessionStore.session"
+          @click="viewCurrentSession"
+        >
+          View my parking session
+        </BaseButton>
+        <BaseButton
+          v-else
+          :disabled="parkingMapReadOnly || !store.selectedSpot || confirmingSpot"
+          @click="confirmSpot"
+        >
+          {{ confirmingSpot ? 'Starting session…' : parkingMapReadOnly ? 'Checking session…' : 'Confirm Parking Spot' }}
+        </BaseButton>
+      </div>
     </section>
 
     <section v-else-if="isSession" class="screen-content">
@@ -815,7 +905,10 @@ onBeforeUnmount(() => {
     </section>
 
     <section v-else-if="isProfile" class="screen-content">
-      <div class="mb-4 flex justify-between"><div><h1 class="page-title">My profile</h1><p class="page-subtitle">Manage your personal and vehicle details.</p></div><button class="text-link" @click="router.push('/zones')">‹</button></div>
+      <div class="mb-4">
+        <h1 class="page-title">My profile</h1>
+        <p class="page-subtitle">Manage your personal and vehicle details.</p>
+      </div>
       <FieldInput id="profile-name" v-model="profileName" label="Name" :required="true" />
       <p v-if="profileFieldErrors.name" class="mt-1 text-xs text-red-600">{{ profileFieldErrors.name }}</p>
       <FieldInput id="profile-email" v-model="profileEmail" label="Email" type="email" :readonly="true" />
