@@ -54,6 +54,22 @@ export interface SpotReportFilter {
   offset: number
 }
 
+export async function listReportableZoneIds(userId: number, role: DbRole): Promise<number[]> {
+  const rows = role === 'ADMIN'
+    ? await query<{ zone_id: number }>(
+      'SELECT zone_id FROM parking_zone WHERE is_active ORDER BY zone_id',
+    )
+    : await query<{ zone_id: number }>(
+      `SELECT z.zone_id
+         FROM operator_zone_assignment oza
+         JOIN parking_zone z ON z.zone_id = oza.zone_id
+        WHERE oza.user_id = $1 AND z.is_active
+        ORDER BY z.zone_id`,
+      [userId],
+    )
+  return rows.map(({ zone_id }) => zone_id)
+}
+
 // Same visibility rule as zone reports: admins see all; others see their own plus their assigned zones.
 // The log lists only reports typed in by operators. The simulated sensor feed (seed:spots / seed:spots:watch)
 // adds ~240 accepted reports a minute; listing them pushed operators' own (and rejected) reports off page 1.
