@@ -91,6 +91,11 @@ export function getSpotPageCount(section: SpotSection): number {
   return Math.ceil(section.spotCount / SPOTS_PER_PAGE)
 }
 
+export function getSpotPageForId(section: SpotSection, spotId: string): number {
+  const index = getSpots(section).findIndex((spot) => spot.id === spotId)
+  return index < 0 ? 0 : Math.floor(index / SPOTS_PER_PAGE)
+}
+
 export function getSpotsOnPage(section: SpotSection, page: number): ParkingSpot[] {
   const start = Math.max(0, page) * SPOTS_PER_PAGE
   return getSpots(section).slice(start, start + SPOTS_PER_PAGE)

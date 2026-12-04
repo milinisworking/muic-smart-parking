@@ -36,6 +36,7 @@ button { cursor: pointer; }
 .screen { display: flex; min-height: 100%; flex-direction: column; padding: 18px 22px 18px; }
 .screen-content { flex: 1; padding-bottom: 20px; }
 .screen-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+.header-left { display: flex; min-width: 0; align-items: flex-start; gap: 10px; }
 .screen-header .page-title { max-width: 235px; font-size: 19px; line-height: 1.2; }
 .brand { color: #1d2939; font-size: 13px; font-weight: 850; letter-spacing: .045em; }
 .brand-sub { color: #98a2b3; font-size: 8px; letter-spacing: .08em; }
@@ -138,6 +139,7 @@ button { cursor: pointer; }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { width: 7px; height: 7px; border-radius: 2px; background: #e1e5ed; }
 .legend .legend-selected { background: #7555ef; }
+.legend .legend-held { border: 1px solid #8c6bff; background: #efeaff; }
 .legend .legend-open { background: #a8dff2; }
 .legend .legend-held { background: #efeaff; border: 1px solid #8c6bff; }
 .legend .legend-unknown { border: 1px dashed #b6bdca; background: #fafbfc; }

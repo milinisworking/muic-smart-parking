@@ -132,6 +132,7 @@ export interface OperatorSpotReport {
   reasonCode: string
   reason: string
   createdAt: string
+  note?: string | null
   /** Set when this "Available" report closed a driver's parking session. */
   releasedSessionId: string | null
 }
@@ -150,6 +151,7 @@ export interface OperatorSpotReportInput {
   available: boolean
   /** Omit to let the server use the moment it receives the report. */
   observedAt?: string
+  note?: string
 }
 
 export interface SignupInput {
@@ -323,6 +325,7 @@ export function isOperatorSpotReport(value: unknown): value is OperatorSpotRepor
     && typeof value.reasonCode === 'string'
     && typeof value.reason === 'string'
     && isDateString(value.createdAt)
+    && (value.note === undefined || value.note === null || typeof value.note === 'string')
     && (value.releasedSessionId === null || typeof value.releasedSessionId === 'string')
 }
 

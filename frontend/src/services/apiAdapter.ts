@@ -31,6 +31,7 @@ const API_PATHS = {
   me: '/auth/me',
   zones: '/zones',
   spotReports: '/operator/spot-reports',
+  spotReportPermissions: '/operator/spot-reports/permissions',
   currentSession: '/sessions/current',
   sessions: '/sessions',
   stopSession: '/sessions/current/stop',
@@ -158,10 +159,23 @@ export const apiAdapter = {
   },
   async submitSpotReport(input: OperatorSpotReportInput): Promise<OperatorSpotReport> {
     if (USE_MOCK) return (await mockMode()).mockSubmitSpotReport(input)
-    const data: unknown = await apiRequest({ method: 'post', url: API_PATHS.spotReports, data: input })
+    const { note, ...requestInput } = input
+    const data: unknown = await apiRequest({ method: 'post', url: API_PATHS.spotReports, data: requestInput })
     const candidate = isRecord(data) && 'report' in data ? data.report : data
     if (!isOperatorSpotReport(candidate)) throw invalidPayload('spot report')
-    return candidate
+    return { ...candidate, note: note?.trim() || null }
+  },
+  async spotReportPermissions(): Promise<string[]> {
+    if (USE_MOCK) {
+      const result = await (await mockMode()).mockZones()
+      return result.zones.map((zone) => zone.id)
+    }
+    const data: unknown = await apiRequest({ method: 'get', url: API_PATHS.spotReportPermissions })
+    if (!isRecord(data) || !Array.isArray(data.zoneIds)
+      || !data.zoneIds.every((zoneId): zoneId is string => typeof zoneId === 'string')) {
+      throw invalidPayload('operator zone permissions')
+    }
+    return data.zoneIds
   },
   async spotReports(filters: { page: number; pageSize: number; zoneId?: string; status?: string }): Promise<OperatorSpotReportResult> {
     if (USE_MOCK) return (await mockMode()).mockSpotReports(filters)

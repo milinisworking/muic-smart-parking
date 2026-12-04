@@ -393,6 +393,7 @@ export async function mockSubmitSpotReport(input: OperatorSpotReportInput): Prom
     reasonCode,
     reason,
     createdAt: new Date(now).toISOString(),
+    note: input.note?.trim() || null,
     releasedSessionId,
   }
   localStorage.setItem(MOCK_SPOT_REPORTS_KEY, JSON.stringify([report, ...reports]))

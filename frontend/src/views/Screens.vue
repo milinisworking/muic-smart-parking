@@ -11,6 +11,7 @@ import { apiErrorFrom } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import { useParkingStore } from '../stores/parking'
 import { useSessionStore } from '../stores/session'
+import { apiAdapter } from '../services/apiAdapter'
 import { displayAvailable } from '../services/freshness'
 import { elapsedSeconds, formatDuration } from '../services/sessions'
 import {
@@ -21,12 +22,11 @@ import {
   getSpotNumberDigits,
   formatSpotCode,
   getSpotPageCount,
+  getSpotPageForId,
   getSpotSections,
   getSpots,
   getSpotsOnPage,
   SPOTS_PER_SIDE,
-  getSpotPageForId,
-  spotStatusText,
   type ParkingSpot,
 } from '../services/spotLayout'
 
@@ -48,7 +48,15 @@ const isProfile = computed(() => screen.value === '/profile')
 const isOperatorUpdate = computed(() => screen.value === '/operator/update')
 const isOperatorLog = computed(() => screen.value === '/operator/log')
 const isDriver = computed(() => authStore.sessionRole === 'driver')
+const parkingMapReadOnly = computed(() => isDriver.value && (!sessionStore.loaded || sessionStore.session !== null))
 const zoneHeader = computed(() => isZones.value)
+const headerBackRoute = computed(() => {
+  if (isSignup.value) return '/login'
+  if (isOperatorUpdate.value) return '/operator/log'
+  if (isOperatorLog.value) return '/operator/update'
+  if (isZoneDetail.value || isSpots.value || isSession.value || isPayment.value || isProfile.value) return '/zones'
+  return null
+})
 
 const email = ref('')
 const password = ref('')
@@ -74,9 +82,13 @@ const profileEmail = ref(authStore.currentUser?.email ?? '')
 const profilePlate = ref(authStore.currentUser?.licensePlate ?? '')
 const profileCar = ref(authStore.currentUser?.carModel ?? '')
 const operatorZoneId = ref('')
+const operatorAuthorizedZoneIds = ref<string[] | null>(null)
+const operatorPermissionsLoading = ref(false)
+const operatorPermissionsError = ref('')
 const operatorSectionId = ref('')
 const operatorSpotNumber = ref('')
 const operatorSpotAvailable = ref(true)
+const operatorNote = ref('')
 // Empty means "the moment the operator presses Submit" (stamped by the server). A value is an explicit earlier time.
 const observedAtOverride = ref('')
 const currentTime = ref(Date.now())
@@ -160,10 +172,61 @@ const showSimulationBadge = computed(() => {
     || sources.some((sourceValue) => sourceValue === 'manual' || sourceValue === 'simulated')
 })
 const POLL_MS = 10_000
+const SPOT_MAP_LOCATION_KEY = 'parkly-spot-map-location'
 let pollTimer: number | undefined
 let pollingDelay = POLL_MS
 let clockTimer: number | undefined
 let isUnmounted = false
+let restoreSpotLocationOnLoad = isSpots.value
+let operatorPermissionsRequest: Promise<boolean> | null = null
+
+function saveSpotMapLocation(): void {
+  if (!store.selectedZoneId) return
+  sessionStorage.setItem(SPOT_MAP_LOCATION_KEY, JSON.stringify({
+    zoneId: store.selectedZoneId,
+    section: floor.value,
+    page: spotPage.value,
+  }))
+}
+
+function restoreSpotMapLocation(): boolean {
+  const saved = sessionStorage.getItem(SPOT_MAP_LOCATION_KEY)
+  if (!saved) return false
+
+  let location: unknown
+  try {
+    location = JSON.parse(saved)
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error
+    console.warn('Invalid saved parking map location', error)
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return false
+  }
+  if (typeof location !== 'object' || location === null
+    || !('zoneId' in location) || typeof location.zoneId !== 'string'
+    || !('section' in location) || typeof location.section !== 'string'
+    || !('page' in location) || typeof location.page !== 'number'
+    || !Number.isInteger(location.page) || location.page < 0) {
+    console.warn('Invalid saved parking map location')
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return false
+  }
+
+  const zone = store.zones.find((candidate) => candidate.id === location.zoneId)
+  const section = zone && getSpotSections(zone.id, zone.name, zone.capacity)
+    .find((candidate) => candidate.id === location.section)
+  if (!zone || !section || location.page >= getSpotPageCount(section)) {
+    console.warn('Saved parking map location is no longer available')
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return false
+  }
+
+  store.chooseZone(zone.id)
+  floor.value = section.id
+  store.selectedFloor = section.id
+  spotPage.value = location.page
+  return true
+}
 
 function clearPoll(): void {
   if (pollTimer !== undefined) window.clearTimeout(pollTimer)
@@ -181,6 +244,37 @@ async function loadSession(): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+function loadOperatorPermissions(): Promise<boolean> {
+  if (operatorPermissionsRequest) return operatorPermissionsRequest
+  operatorPermissionsLoading.value = true
+  operatorPermissionsError.value = ''
+  operatorPermissionsRequest = (async () => {
+    try {
+      const zoneIds = await apiAdapter.spotReportPermissions()
+      const hadLoadedPermissions = operatorAuthorizedZoneIds.value !== null
+      operatorAuthorizedZoneIds.value = zoneIds
+      const firstAuthorizedZone = operatorZones.value.find((zone) => zoneIds.includes(zone.id))
+      const selectedZoneIsAuthorized = zoneIds.includes(operatorZoneId.value)
+      const currentZone = operatorZones.value.find((zone) => zone.id === operatorZoneId.value)
+      const nextZoneId = selectedZoneIsAuthorized
+        ? operatorZoneId.value
+        : hadLoadedPermissions
+          ? currentZone?.id ?? firstAuthorizedZone?.id ?? operatorZones.value[0]?.id ?? ''
+          : firstAuthorizedZone?.id ?? currentZone?.id ?? operatorZones.value[0]?.id ?? ''
+      operatorZoneId.value = nextZoneId
+      return true
+    } catch (error: unknown) {
+      operatorAuthorizedZoneIds.value = null
+      operatorPermissionsError.value = apiErrorFrom(error).message
+      return false
+    } finally {
+      operatorPermissionsLoading.value = false
+      operatorPermissionsRequest = null
+    }
+  })()
+  return operatorPermissionsRequest
 }
 
 // Session and payment screens must match the server state (a reload, another tab or an operator may change it).
@@ -206,6 +300,21 @@ async function pollCurrentScreen(): Promise<void> {
     succeeded = await store.loadZone(route.params.id)
   } else if (isSpots.value) {
     if (!store.zonesLoaded) await store.loadZones()
+    if (restoreSpotLocationOnLoad && store.zonesLoaded && isSpots.value) {
+      if (!restoreSpotMapLocation()) {
+        const firstSection = getSpotSections(
+          selectedZone.value.id,
+          selectedZone.value.name,
+          selectedZone.value.capacity,
+        )[0]
+        if (firstSection) {
+          floor.value = firstSection.id
+          store.selectedFloor = firstSection.id
+          spotPage.value = 0
+        }
+      }
+      restoreSpotLocationOnLoad = false
+    }
     const [spotsOk, sessionOk] = await Promise.all([store.loadSpots(store.selectedZoneId), loadSession()])
     succeeded = spotsOk && sessionOk
   } else if (isSession.value || isPayment.value) {
@@ -215,7 +324,9 @@ async function pollCurrentScreen(): Promise<void> {
     const [zonesOk, reportsOk] = await Promise.all([store.loadZones(), store.loadReports()])
     succeeded = zonesOk && reportsOk
   } else if (isOperatorUpdate.value) {
-    succeeded = await store.loadZones()
+    const zonesOk = await store.loadZones()
+    const permissionsOk = await loadOperatorPermissions()
+    succeeded = zonesOk && permissionsOk
   }
   pollingDelay = succeeded ? POLL_MS : Math.min(pollingDelay * 2, 60_000)
   clearPoll()
@@ -296,11 +407,17 @@ function selectZone(zoneId: string) {
 }
 
 function openSpotMap() {
+  const firstSection = getSpotSections(
+    selectedZone.value.id,
+    selectedZone.value.name,
+    selectedZone.value.capacity,
+  )[0]
+  if (firstSection) changeFloor(firstSection.id)
   store.selectedSpot = ''
+  saveSpotMapLocation()
   void router.push('/spots')
 }
 
-// Opens the spot map at the driver's reserved spot (zone, section and page), so they can see it.
 function openMySpot() {
   const current = sessionStore.session
   if (!current) return
@@ -308,25 +425,34 @@ function openMySpot() {
     void router.push('/payment')
     return
   }
+
   store.chooseZone(current.zoneId)
   const zone = store.zones.find((candidate) => candidate.id === current.zoneId)
-  const sections = zone ? getSpotSections(zone.id, zone.name, zone.capacity) : []
-  const section = sections.find((candidate) => candidate.id === current.section)
-  if (section) {
-    floor.value = section.id
-    store.selectedFloor = section.id
-    spotPage.value = getSpotPageForId(section, current.spotId)
+  const section = zone && getSpotSections(zone.id, zone.name, zone.capacity)
+    .find((candidate) => candidate.id === current.section)
+  const mapSection = section ?? (zone
+    ? getSpotSections(zone.id, zone.name, zone.capacity)[0]
+    : undefined)
+  if (mapSection) {
+    floor.value = mapSection.id
+    store.selectedFloor = mapSection.id
+    spotPage.value = section ? getSpotPageForId(section, current.spotId) : 0
   }
   store.selectedSpot = ''
+  saveSpotMapLocation()
   void router.push('/spots')
 }
 
-function openMyParking() {
+function viewCurrentSession() {
   void router.push(sessionStore.session?.status === 'payment_pending' ? '/payment' : '/session')
 }
 
+function navigateBack() {
+  if (headerBackRoute.value) void router.push(headerBackRoute.value)
+}
+
 async function confirmSpot() {
-  if (!store.selectedSpot || confirmingSpot.value) return
+  if (!store.selectedSpot || confirmingSpot.value || parkingMapReadOnly.value) return
   confirmingSpot.value = true
   try {
     // The backend re-checks availability and both "one unfinished session" rules atomically.
@@ -416,8 +542,17 @@ async function logout() {
 
 async function operatorSubmit() {
   reportFieldErrors.value = {}
+  if (operatorAuthorizedZoneIds.value === null) {
+    store.showToast('Could not verify your building permissions. Retry before submitting.')
+    return
+  }
   const spotNumber = Number(operatorSpotNumber.value)
-  if (!operatorZoneId.value || !operatorSection.value || !Number.isInteger(spotNumber) || spotNumber < 1) {
+  const zoneId = operatorZoneId.value
+  const section = operatorSection.value
+  const available = operatorSpotAvailable.value
+  const zoneName = operatorZone.value.name
+  const note = operatorNote.value.trim()
+  if (!zoneId || !section || !Number.isInteger(spotNumber) || spotNumber < 1) {
     store.showToast('Select a building, zone and parking spot')
     return
   }
@@ -432,18 +567,42 @@ async function operatorSubmit() {
   }
   try {
     submittingReport.value = true
+    const inventoryLoaded = await store.loadSpots(zoneId)
+    if (!inventoryLoaded) {
+      if (!window.confirm(`Could not verify the current status of spot ${section.label} ${spotNumber}. Submit the report anyway?`)) {
+        return
+      }
+    } else {
+      const currentSpot = store.spotsZoneId === zoneId
+        ? store.spots.find((spot) => spot.section === section.id && spot.number === spotNumber)
+        : undefined
+      const sameStatus = currentSpot && (
+        available
+          ? currentSpot.status === 'available'
+          : currentSpot.status === 'occupied' || currentSpot.status === 'in_session'
+      )
+      if (sameStatus) {
+        const state = available ? 'Available' : 'Occupied'
+        const spotId = formatSpotCode(section.id, spotNumber)
+        if (!window.confirm(`${zoneName} · ${spotId} is already marked ${state}. Submit this report again?`)) {
+          return
+        }
+      }
+    }
     const report = await store.submitSpotReport({
-      zoneId: operatorZoneId.value,
-      sectionId: operatorSection.value.id,
+      zoneId,
+      sectionId: section.id,
       spotNumber,
-      available: operatorSpotAvailable.value,
+      available,
       ...(observedAt ? { observedAt } : {}),
+      ...(note ? { note } : {}),
     })
     const state = report.available ? 'Available' : 'Occupied'
     store.showToast(report.verdict === 'Accepted'
       ? `Saved ${report.spotId} as ${state}${report.releasedSessionId ? ' · parking session closed' : ''}`
       : `Rejected: ${report.reason}`)
     observedAtOverride.value = ''
+    operatorNote.value = ''
     await router.push('/operator/log')
   } catch (error: unknown) {
     const apiError = apiErrorFrom(error)
@@ -468,13 +627,7 @@ function zoneName(zoneId: string): string {
 }
 
 function selectSpot(spot: ParkingSpot) {
-  if (canChooseSpot(spot) && store.selectedZone) store.selectedSpot = spot.id
-}
-
-// One spot per driver: while the driver has an unfinished session, the map is view-only.
-// (The server enforces this too: SESSION_EXISTS.)
-function canChooseSpot(spot: ParkingSpot): boolean {
-  return !sessionStore.session && isSpotAvailable(spot)
+  if (!parkingMapReadOnly.value && isSpotAvailable(spot) && store.selectedZone) store.selectedSpot = spot.id
 }
 
 // Only a fresh "available" spot that nobody holds can be chosen; stale/unknown/reserved/occupied cannot.
@@ -497,7 +650,13 @@ function spotClass(spot: ParkingSpot): Record<string, boolean> {
 function spotLabel(spot: ParkingSpot): string {
   if (store.selectedSpot === spot.id) return 'Selected'
   const info = store.spotFor(spot.id)
-  return spotStatusText(info?.status, info?.heldByYou === true, spot.label)
+  switch (info?.status) {
+    case 'available': return spot.label
+    case 'occupied': return 'Occupied'
+    case 'in_session': return info.heldByYou ? 'Reserved' : 'Occupied'
+    case 'stale': return 'Old data'
+    default: return 'Unknown'
+  }
 }
 
 function changeFloor(value: string) {
@@ -505,6 +664,7 @@ function changeFloor(value: string) {
   spotPage.value = 0
   store.selectedFloor = value
   store.selectedSpot = ''
+  if (isSpots.value && !restoreSpotLocationOnLoad) saveSpotMapLocation()
 }
 
 function changeSpotPage(direction: -1 | 1) {
@@ -512,6 +672,7 @@ function changeSpotPage(direction: -1 | 1) {
   if (nextPage < 0 || nextPage >= spotPageCount.value) return
   spotPage.value = nextPage
   store.selectedSpot = ''
+  if (!restoreSpotLocationOnLoad) saveSpotMapLocation()
 }
 
 onMounted(() => {
@@ -525,6 +686,10 @@ watch(
   () => route.path,
   () => {
     clearPoll()
+    if (isSpots.value && !spotSections.value.some((section) => section.id === floor.value)) {
+      const firstSection = spotSections.value[0]
+      if (firstSection) changeFloor(firstSection.id)
+    }
     if (isZones.value || isZoneDetail.value || isSpots.value || isSession.value || isPayment.value
       || isOperatorLog.value || isOperatorUpdate.value) {
       pollingDelay = POLL_MS
@@ -542,11 +707,11 @@ watch(
 
 // The spot map follows the zone chosen on the zones screen.
 watch(() => store.selectedZoneId, (zoneId) => {
-  if (!isSpots.value || !zoneId) return
+  if (!isSpots.value || restoreSpotLocationOnLoad || !zoneId) return
   floor.value = getSpotSections(selectedZone.value.id, selectedZone.value.name, selectedZone.value.capacity)[0]?.id ?? 'L1'
   spotPage.value = 0
   void store.loadSpots(zoneId)
-})
+}, { flush: 'sync' })
 
 // An operator reported the spot Available after the car left: the session is over; return to the home state.
 watch(() => sessionStore.endedElsewhere, (ended) => {
@@ -568,6 +733,15 @@ watch(
 )
 
 watch(operatorZoneId, (zoneId) => {
+  if (!zoneId) {
+    operatorSectionId.value = ''
+    operatorSpotNumber.value = ''
+    return
+  }
+  if (operatorAuthorizedZoneIds.value && !operatorAuthorizedZoneIds.value.includes(zoneId)) {
+    const attemptedZone = operatorZones.value.find((candidate) => candidate.id === zoneId)
+    store.showToast(`You do not have permission to report for ${attemptedZone?.name ?? 'this building'}.`)
+  }
   const zone = operatorZones.value.find((candidate) => candidate.id === zoneId)
   const sections = zone ? getSpotSections(zone.id, zone.name, zone.capacity) : []
   operatorSectionId.value = sections[0]?.id ?? ''
@@ -596,15 +770,25 @@ onBeforeUnmount(() => {
 <template>
   <main class="screen">
     <header class="screen-header">
-      <h1 v-if="zoneHeader" class="page-title">Choose your parking spot</h1>
-      <div v-else>
-        <div class="brand">MAHIDOL PARKING</div>
-        <div class="brand-sub">PARKING, SIMPLIFIED</div>
+      <div class="header-left">
+        <button
+          v-if="headerBackRoute"
+          type="button"
+          class="icon-link"
+          :aria-label="isOperatorUpdate ? 'Go to report log' : 'Go back'"
+          @click="navigateBack"
+        >
+          ‹
+        </button>
+        <h1 v-if="zoneHeader" class="page-title">Choose your parking spot</h1>
+        <div v-else>
+          <div class="brand">MAHIDOL PARKING</div>
+          <div class="brand-sub">PARKING, SIMPLIFIED</div>
+        </div>
       </div>
       <div class="header-right">
         <span v-if="showSimulationBadge" class="simulation">SIMULATION</span>
         <RouterLink v-if="isZones || isZoneDetail" to="/profile" class="icon-link" aria-label="Profile">◉</RouterLink>
-        <RouterLink v-if="isOperatorUpdate || isOperatorLog" to="/operator/log" class="icon-link" aria-label="Operator log">▤</RouterLink>
       </div>
     </header>
 
@@ -675,15 +859,31 @@ onBeforeUnmount(() => {
         You are parked at {{ sessionStore.session.spotId }} ({{ sessionStore.session.zoneName }}).
       </div>
       <div v-if="isDriver" class="bottom-action">
-        <BaseButton v-if="sessionStore.session" @click="openMySpot">{{ sessionStore.session.status === 'payment_pending' ? 'Continue to payment' : 'View my reserved spot' }}</BaseButton>
-        <BaseButton v-else :disabled="!selectedZone.id" @click="openSpotMap">Select Parking Spot</BaseButton>
+        <template v-if="sessionStore.session">
+          <BaseButton @click="openMySpot">
+            {{ sessionStore.session.status === 'payment_pending' ? 'Continue to payment' : 'View my reserved spot' }}
+          </BaseButton>
+          <BaseButton
+            variant="secondary"
+            :disabled="!selectedZone.id"
+            @click="openSpotMap"
+          >
+            View selected parking map
+          </BaseButton>
+        </template>
+        <BaseButton
+          v-else
+          :disabled="!selectedZone.id"
+          @click="openSpotMap"
+        >
+          Select Parking Spot
+        </BaseButton>
       </div>
     </section>
 
     <section v-else-if="isZoneDetail" class="screen-content">
       <div class="mb-3 flex items-start justify-between">
         <div><h1 class="page-title">Zone Detail</h1><p class="page-subtitle">{{ routeZone?.name }}</p></div>
-        <button class="text-link text-xs" @click="router.push('/zones')">‹ Back</button>
       </div>
       <div v-if="store.zoneDetailLoading && !hasRouteZone" class="loading-skeleton" aria-label="Loading zone details" />
       <div v-else-if="store.zoneDetailError" class="ui-card text-center">
@@ -710,11 +910,46 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="['manual', 'simulated'].includes(routeZone.source.toLowerCase())" class="disclaimer">Availability is based on {{ routeZone.source }} reports and may not be current.</p>
       </template>
-      <div class="bottom-action"><BaseButton variant="primary" @click="router.push('/zones')">Cancel</BaseButton></div>
+      <div class="bottom-action grid gap-2">
+        <BaseButton
+          v-if="isDriver"
+          variant="primary"
+          :disabled="!hasRouteZone"
+          @click="openSpotMap"
+        >
+          {{ sessionStore.session ? 'View parking map' : 'Select Parking Spot' }}
+        </BaseButton>
+        <BaseButton
+          variant="secondary"
+          @click="router.push('/zones')"
+        >
+          Back to zones
+        </BaseButton>
+      </div>
     </section>
 
     <section v-else-if="isSpots" class="screen-content">
-      <div class="mb-4 flex items-start justify-between"><div><h1 class="page-title">Select a Spot</h1><p class="page-subtitle">{{ selectedZone.name }}</p></div><button class="text-link text-lg" aria-label="Back to zones" @click="router.push('/zones')">‹</button></div>
+      <div class="mb-4 flex items-start justify-between">
+        <div>
+          <h1 class="page-title">{{ parkingMapReadOnly ? 'Parking Map' : 'Select a Spot' }}</h1>
+          <p class="page-subtitle">{{ selectedZone.name }}</p>
+        </div>
+      </div>
+      <p
+        v-if="parkingMapReadOnly"
+        class="suggestion"
+        role="status"
+      >
+        <template v-if="sessionStore.session">
+          Viewing only. Your spot {{ sessionStore.session.spotId }} is reserved at {{ sessionStore.session.zoneName }}.
+          {{ sessionStore.session.status === 'payment_pending'
+            ? 'Complete payment before choosing another spot.'
+            : 'Stop your session in My Parking before choosing another spot.' }}
+        </template>
+        <template v-else>
+          Checking your parking session. Spot selection is disabled until the check finishes.
+        </template>
+      </p>
       <div class="spot-section-tabs" role="tablist" :aria-label="selectedZone.name + ' parking areas'">
         <button
           v-for="section in spotSections"
@@ -737,11 +972,16 @@ onBeforeUnmount(() => {
         <span>Spots {{ spotPageRange }} of {{ activeSpotSection.spotCount }} · Group {{ spotPage + 1 }}/{{ spotPageCount }}</span>
         <button type="button" aria-label="Next group of parking spots" :disabled="spotPage + 1 >= spotPageCount" @click="changeSpotPage(1)">›</button>
       </div>
-      <div class="legend"><span><i />Occupied</span><span v-if="sessionStore.session"><i class="legend-held" />Reserved by you</span><span><i class="legend-open" />Available</span><span><i class="legend-unknown" />Unknown / old</span><span><i class="legend-selected" />Selected</span></div>
-      <p v-if="store.spotsError" class="text-center text-xs text-red-600" role="alert">{{ store.spotsError }}</p>
-      <div v-if="sessionStore.session" class="suggestion" role="status">
-        You have reserved {{ sessionStore.session.spotId }} ({{ sessionStore.session.zoneName }}). One spot per driver — stop your session in My Parking before choosing another.
+      <div class="legend">
+        <span><i />Occupied</span>
+        <span><i class="legend-open" />Available</span>
+        <span><i class="legend-unknown" />Unknown / old</span>
+        <span>
+          <i :class="parkingMapReadOnly ? 'legend-held' : 'legend-selected'" />
+          {{ sessionStore.session ? 'Reserved' : 'Selected' }}
+        </span>
       </div>
+      <p v-if="store.spotsError" class="text-center text-xs text-red-600" role="alert">{{ store.spotsError }}</p>
       <div class="parking-map">
         <div class="spot-column">
           <button
@@ -749,7 +989,7 @@ onBeforeUnmount(() => {
             :key="spot.id"
             class="parking-spot"
             :class="spotClass(spot)"
-            :disabled="!canChooseSpot(spot)"
+            :disabled="parkingMapReadOnly || !isSpotAvailable(spot)"
             :aria-label="`${spot.label}: ${spotLabel(spot)}`"
             @click="selectSpot(spot)"
           >
@@ -763,7 +1003,7 @@ onBeforeUnmount(() => {
             :key="spot.id"
             class="parking-spot"
             :class="spotClass(spot)"
-            :disabled="!canChooseSpot(spot)"
+            :disabled="parkingMapReadOnly || !isSpotAvailable(spot)"
             :aria-label="`${spot.label}: ${spotLabel(spot)}`"
             @click="selectSpot(spot)"
           >
@@ -778,12 +1018,23 @@ onBeforeUnmount(() => {
       </div>
       <p class="spot-layout-note">Spot status comes from simulated operator reports (older than 10 min = unknown). It is not live sensor data.</p>
       <div class="summary-strip">
-        <div><strong>{{ store.selectedSpot || 'Choose a spot' }}</strong><small>{{ activeSpotSection.label }}<template v-if="selectedPillar"> · Pillar {{ String(selectedPillar).padStart(spotNumberDigits, '0') }}</template></small></div>
+        <div><strong>{{ store.selectedSpot || (parkingMapReadOnly ? 'View-only map' : 'Choose a spot') }}</strong><small>{{ activeSpotSection.label }}<template v-if="selectedPillar"> · Pillar {{ String(selectedPillar).padStart(spotNumberDigits, '0') }}</template></small></div>
         <div class="text-right"><span class="font-semibold">{{ new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }}</span><small>{{ new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) }}</small></div>
       </div>
       <div class="bottom-action">
-        <BaseButton v-if="sessionStore.session" @click="openMyParking">Go to My Parking</BaseButton>
-        <BaseButton v-else :disabled="!store.selectedSpot || confirmingSpot" @click="confirmSpot">{{ confirmingSpot ? 'Starting session…' : 'Confirm Parking Spot' }}</BaseButton>
+        <BaseButton
+          v-if="parkingMapReadOnly && sessionStore.session"
+          @click="viewCurrentSession"
+        >
+          {{ sessionStore.session.status === 'payment_pending' ? 'Continue to payment' : 'Go to My Parking' }}
+        </BaseButton>
+        <BaseButton
+          v-else
+          :disabled="parkingMapReadOnly || !store.selectedSpot || confirmingSpot"
+          @click="confirmSpot"
+        >
+          {{ confirmingSpot ? 'Starting session…' : parkingMapReadOnly ? 'Checking session…' : 'Confirm Parking Spot' }}
+        </BaseButton>
       </div>
     </section>
 
@@ -849,7 +1100,10 @@ onBeforeUnmount(() => {
     </section>
 
     <section v-else-if="isProfile" class="screen-content">
-      <div class="mb-4 flex justify-between"><div><h1 class="page-title">My profile</h1><p class="page-subtitle">Manage your personal and vehicle details.</p></div><button class="text-link" @click="router.push('/zones')">‹</button></div>
+      <div class="mb-4">
+        <h1 class="page-title">My profile</h1>
+        <p class="page-subtitle">Manage your personal and vehicle details.</p>
+      </div>
       <FieldInput id="profile-name" v-model="profileName" label="Name" :required="true" />
       <p v-if="profileFieldErrors.name" class="mt-1 text-xs text-red-600">{{ profileFieldErrors.name }}</p>
       <FieldInput id="profile-email" v-model="profileEmail" label="Email" type="email" :readonly="true" />
@@ -869,13 +1123,32 @@ onBeforeUnmount(() => {
         <BaseButton variant="secondary" @click="store.loadZones()">Retry</BaseButton>
       </div>
       <div v-else-if="store.zonesLoaded && operatorZones.length === 0" class="ui-card text-center text-sm text-slate-500">No supported parking buildings are available for reporting.</div>
+      <div v-else-if="operatorPermissionsLoading" class="ui-card text-center text-sm text-slate-500" role="status">
+        Checking which buildings you can report for…
+      </div>
+      <div v-else-if="operatorPermissionsError" class="ui-card text-center" role="alert">
+        <p class="text-sm text-red-600">Could not verify your building permissions: {{ operatorPermissionsError }}</p>
+        <BaseButton variant="secondary" @click="loadOperatorPermissions">Retry</BaseButton>
+      </div>
       <template v-else-if="operatorZone.id">
         <label class="field-label" for="operator-building">Parking building</label>
-        <select id="operator-building" v-model="operatorZoneId" class="select-input">
+        <select
+          id="operator-building"
+          v-model="operatorZoneId"
+          class="select-input"
+          :disabled="operatorPermissionsLoading || operatorAuthorizedZoneIds === null"
+        >
           <option v-for="zone in operatorZones" :key="zone.id" :value="zone.id">
             {{ getParkingBuildingType(zone.id, zone.name) === 'physics' ? 'Physics' : 'Adithayathon' }}
           </option>
         </select>
+        <p
+          v-if="operatorAuthorizedZoneIds && !operatorAuthorizedZoneIds.includes(operatorZoneId)"
+          class="text-xs text-amber-700"
+          role="status"
+        >
+          You are not assigned to this building. The server will reject reports submitted for it.
+        </p>
         <p v-if="reportFieldErrors.zoneId" class="text-right text-xs text-red-600">{{ reportFieldErrors.zoneId }}</p>
         <label class="field-label" for="operator-section">Zone</label>
         <select id="operator-section" v-model="operatorSectionId" class="select-input" :disabled="!operatorSections.length">
@@ -907,10 +1180,22 @@ onBeforeUnmount(() => {
             <template v-else>Leave empty to use the moment you press Submit.</template>
           </p>
           <p v-if="reportFieldErrors.observedAt" class="text-right text-xs text-red-600">{{ reportFieldErrors.observedAt }}</p>
+          <label class="field-label mt-3" for="operator-note">Note (optional)</label>
+          <textarea
+            id="operator-note"
+            v-model="operatorNote"
+            class="field-input min-h-[76px] resize-y !bg-white"
+            maxlength="500"
+            placeholder="Add context for this status report"
+          />
+          <p class="m-0 text-right text-[10px] text-slate-400">{{ operatorNote.length }}/500</p>
         </UiCard>
         <p class="disclaimer">This is a manual demo report, not live sensor data. Reporting an occupied spot as Available closes the driver's session on it.</p>
         <div class="operator-actions">
-          <BaseButton :disabled="submittingReport || !operatorSpotNumber" @click="operatorSubmit">{{ submittingReport ? 'Submitting…' : 'Submit spot report' }}</BaseButton>
+          <BaseButton
+            :disabled="submittingReport || !operatorSpotNumber || operatorAuthorizedZoneIds === null"
+            @click="operatorSubmit"
+          >{{ submittingReport ? 'Submitting…' : 'Submit spot report' }}</BaseButton>
           <RouterLink to="/operator/log" class="text-center text-xs text-slate-400 no-underline">View report log</RouterLink>
           <button class="text-link py-2 text-xs" @click="logout">Log out</button>
         </div>
@@ -940,6 +1225,7 @@ onBeforeUnmount(() => {
             <strong>{{ formatSpotCode(entry.sectionId, entry.spotNumber) }} · {{ entry.available ? 'Available' : 'Occupied' }}</strong>
             <small>Observed {{ reportTime(entry.observedAt) }} · {{ zoneName(entry.zoneId) }}</small>
             <small>{{ entry.verdict === 'Accepted' ? entry.reason : `${entry.reasonCode} — ${entry.reason}` }}</small>
+            <small v-if="entry.note">Note: {{ entry.note }}</small>
           </div>
           <span class="result-chip" :class="entry.verdict === 'Accepted' ? 'result-accepted' : 'result-rejected'">{{ entry.verdict }}</span>
         </div>
