@@ -86,6 +86,9 @@ left) → the spot is released and the driver is back on the home screen.
 - Add a separate read-only selected-zone map action for drivers with an unfinished session, while
   retaining the reserved-spot and payment shortcuts and the one-session rule. Test the cross-zone
   path and the existing shortcuts later, including a real-API browser walkthrough.
+- Preserve the current map's car park, section and group across a browser refresh, including the
+  reserved-spot and read-only cross-zone views. Continue to load sessions and availability from the
+  server; do not persist a selected spot or reservation in the browser.
 
 Remaining work: recorded user/proxy feedback session; Pinyada's contribution entry; checkpoint
 update; final status before 6 Dec.

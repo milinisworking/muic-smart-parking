@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, nextTick, type App } from 'vue'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { ApiSpot, ApiZone, ParkingSession } from '../api/types'
 import { useAuthStore } from '../stores/auth'
@@ -34,6 +34,10 @@ function spot(id: string, status: ApiSpot['status'], heldByYou = false): ApiSpot
 let app: App | undefined
 let root: HTMLElement | undefined
 
+beforeEach(() => {
+  sessionStorage.clear()
+})
+
 afterEach(() => {
   app?.unmount()
   root?.remove()
@@ -47,18 +51,25 @@ async function flushUpdates() {
   await nextTick()
 }
 
-async function setupScreen(path: string, session: ParkingSession | null, spots: ApiSpot[]) {
+async function setupScreen(path: string, session: ParkingSession | null, spots: ApiSpot[], fresh = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()
   auth.currentUser = { id: '1', email: 'driver@example.test', name: 'Driver', role: 'driver' }
   const parking = useParkingStore()
-  parking.zones = zones
-  parking.zonesLoaded = true
-  parking.selectedZoneId = path === '/spots' ? '2' : '1'
-  parking.spotsZoneId = '2'
+  parking.zones = fresh ? [] : zones
+  parking.zonesLoaded = !fresh
+  parking.selectedZoneId = fresh ? '' : path === '/spots' ? '2' : '1'
+  parking.spotsZoneId = spots[0]?.id.startsWith('L') ? '1' : '2'
   parking.spots = spots
-  vi.spyOn(parking, 'loadZones').mockResolvedValue(true)
+  vi.spyOn(parking, 'loadZones').mockImplementation(async () => {
+    if (fresh) {
+      parking.zones = zones
+      parking.zonesLoaded = true
+      parking.selectedZoneId = '1'
+    }
+    return true
+  })
   vi.spyOn(parking, 'loadSpots').mockResolvedValue(true)
   const sessions = useSessionStore()
   sessions.session = session
@@ -97,6 +108,74 @@ function spotButton(screen: HTMLElement, label: string) {
 }
 
 describe('reservation screens', () => {
+  it('restores the reserved zone, section and group after a reload', async () => {
+    const spots = [spot('B-12', 'in_session', true)]
+    const initial = await setupScreen('/zones', activeSession, spots)
+    buttonWithText(initial.screen, 'View my reserved spot').click()
+    await flushUpdates()
+    expect(spotButton(initial.screen, 'B-12: Reserved').disabled).toBe(true)
+
+    app?.unmount()
+    root?.remove()
+    const reloaded = await setupScreen('/spots', activeSession, spots, true)
+
+    expect(reloaded.parking.selectedZoneId).toBe('2')
+    expect(reloaded.screen.textContent).toContain(zones[1]!.name)
+    expect(reloaded.screen.textContent).toContain('Spots 11-20 of 30')
+    expect(spotButton(reloaded.screen, 'B-12: Reserved').disabled).toBe(true)
+    expect(reloaded.parking.loadSpots).toHaveBeenCalledWith('2')
+    expect(reloaded.parking.loadSpots).not.toHaveBeenCalledWith('1')
+  })
+
+  it('restores a different view-only zone and group without changing the session', async () => {
+    const spots = [spot('L2-011', 'available')]
+    const initial = await setupScreen('/zones', activeSession, spots)
+    buttonWithText(initial.screen, 'View selected parking map').click()
+    await flushUpdates()
+    buttonWithText(initial.screen, 'L2').click()
+    initial.screen.querySelector<HTMLButtonElement>('[aria-label="Next group of parking spots"]')!.click()
+    await flushUpdates()
+
+    app?.unmount()
+    root?.remove()
+    const reloaded = await setupScreen('/spots', activeSession, spots, true)
+
+    expect(reloaded.parking.selectedZoneId).toBe('1')
+    expect(reloaded.screen.textContent).toContain(zones[0]!.name)
+    expect(reloaded.screen.textContent).toContain('Spots 11-20 of 50')
+    expect(spotButton(reloaded.screen, 'L2-011: L2-011').disabled).toBe(true)
+    expect(useSessionStore().session).toEqual(activeSession)
+  })
+
+  it('does not restore an unconfirmed spot selection after a reload', async () => {
+    const spots = [spot('A-01', 'available')]
+    const initial = await setupScreen('/zones', null, spots)
+    initial.parking.chooseZone('2')
+    buttonWithText(initial.screen, 'Select Parking Spot').click()
+    await flushUpdates()
+    spotButton(initial.screen, 'A-01: A-01').click()
+    await nextTick()
+    expect(initial.parking.selectedSpot).toBe('A-01')
+
+    app?.unmount()
+    root?.remove()
+    const reloaded = await setupScreen('/spots', null, spots, true)
+
+    expect(reloaded.parking.selectedZoneId).toBe('2')
+    expect(reloaded.parking.selectedSpot).toBe('')
+    expect(buttonWithText(reloaded.screen, 'Confirm Parking Spot').disabled).toBe(true)
+  })
+
+  it('discards an invalid saved map group', async () => {
+    sessionStorage.setItem('parkly-spot-map-location', JSON.stringify({ zoneId: '2', section: 'B', page: 99 }))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { screen, parking } = await setupScreen('/spots', null, [], true)
+
+    expect(warn).toHaveBeenCalled()
+    expect(parking.selectedZoneId).toBe('1')
+    expect(screen.textContent).toContain('Spots 1-10 of 50')
+  })
+
   it('opens another selected zone in view-only mode without changing the session', async () => {
     const { screen, router, parking } = await setupScreen('/zones', activeSession, [
       spot('L1-001', 'available'),

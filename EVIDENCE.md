@@ -341,6 +341,35 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   self-confirming the demo payment, a spot could be selected again. The database had one completed
   test session; the temporary database was removed. No transfer was verified.
 
+### Session and map edge-case walkthrough (4 Dec)
+
+- Setup: real API and frontend against a disposable database initialized from 01–05, with all spots
+  initially reported available by the simulated feed. The development database was not changed.
+- **Map reload — issue found:** Napat reserved PHY B-12 and opened it through **View my reserved
+  spot**. The map showed B-12 as Reserved on section B, group 2. Reloading `/spots` instead showed
+  Adithayathon L1, although the notice still identified the PHY reservation. The reservation was
+  not lost; the selected map location was. Expected: a reload should not silently switch car parks.
+- **Another driver — pass:** Arisa saw Napat's B-12 as Occupied and disabled, while nearby free
+  spots remained selectable.
+- **Operator release — pass:** Wanchai reported B-12 Available; the report was accepted and closed
+  Napat's session. When Napat's map regained focus, the app returned to the zone screen with the
+  session-closed notice. Arisa's map then showed B-12 available.
+- **Availability changes before confirmation — pass:** Arisa selected B-12 without confirming;
+  Wanchai then reported it Occupied. On returning to Arisa's map the selection cleared, B-12 was
+  disabled, and Confirm was disabled.
+- A database inspection using a nonexistent `spot_id` column failed; a corrected status count
+  showed one completed test session. The temporary database was removed.
+- Reload fix expected outcome (before implementation and tests): refreshing a map retains its car
+  park, section and group, whether it shows the reserved spot or another zone. No selected spot or
+  session is restored from browser storage; current availability and sessions still come from the
+  API. Invalid saved map locations must not produce an invalid page.
+- Reload fix verification (4 Dec): frontend type-check passed; focused screen tests passed (9/9);
+  the full frontend suite passed (51/51); build passed; lint reported 0 errors and 535 warnings;
+  `git diff --check` passed. In a disposable real-API database, Napat reserved PHY B-12: refreshing
+  its map kept section B, group 2 and the Reserved label. With the session still open, refreshing
+  the view-only Adithayathon L3, group 2 map kept that location and disabled its spots. The temporary
+  database was removed.
+
 ### Real-API demo-data browser walkthrough (4 Dec)
 
 - Purpose and expected outcome: verify the actual website against the backend and PostgreSQL, not

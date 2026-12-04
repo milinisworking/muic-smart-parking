@@ -160,10 +160,56 @@ const showSimulationBadge = computed(() => {
     || sources.some((sourceValue) => sourceValue === 'manual' || sourceValue === 'simulated')
 })
 const POLL_MS = 10_000
+const SPOT_MAP_LOCATION_KEY = 'parkly-spot-map-location'
 let pollTimer: number | undefined
 let pollingDelay = POLL_MS
 let clockTimer: number | undefined
 let isUnmounted = false
+let restoreSpotLocationOnLoad = isSpots.value
+
+function saveSpotMapLocation(): void {
+  if (!store.selectedZoneId) return
+  sessionStorage.setItem(SPOT_MAP_LOCATION_KEY, JSON.stringify({
+    zoneId: store.selectedZoneId,
+    section: floor.value,
+    page: spotPage.value,
+  }))
+}
+
+function restoreSpotMapLocation(): void {
+  const saved = sessionStorage.getItem(SPOT_MAP_LOCATION_KEY)
+  if (!saved) return
+  let location: unknown
+  try {
+    location = JSON.parse(saved)
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error
+    console.warn('Invalid saved parking map location', error)
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return
+  }
+  if (typeof location !== 'object' || location === null
+    || !('zoneId' in location) || typeof location.zoneId !== 'string'
+    || !('section' in location) || typeof location.section !== 'string'
+    || !('page' in location) || typeof location.page !== 'number'
+    || !Number.isInteger(location.page) || location.page < 0) {
+    console.warn('Invalid saved parking map location')
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return
+  }
+  const zone = store.zones.find((candidate) => candidate.id === location.zoneId)
+  const section = zone && getSpotSections(zone.id, zone.name, zone.capacity)
+    .find((candidate) => candidate.id === location.section)
+  if (!zone || !section || location.page >= getSpotPageCount(section)) {
+    console.warn('Saved parking map location is no longer available')
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return
+  }
+  store.chooseZone(zone.id)
+  floor.value = section.id
+  store.selectedFloor = section.id
+  spotPage.value = location.page
+}
 
 function clearPoll(): void {
   if (pollTimer !== undefined) window.clearTimeout(pollTimer)
@@ -206,6 +252,10 @@ async function pollCurrentScreen(): Promise<void> {
     succeeded = await store.loadZone(route.params.id)
   } else if (isSpots.value) {
     if (!store.zonesLoaded) await store.loadZones()
+    if (restoreSpotLocationOnLoad && store.zonesLoaded && isSpots.value) {
+      restoreSpotMapLocation()
+      restoreSpotLocationOnLoad = false
+    }
     const [spotsOk, sessionOk] = await Promise.all([store.loadSpots(store.selectedZoneId), loadSession()])
     succeeded = spotsOk && sessionOk
   } else if (isSession.value || isPayment.value) {
@@ -297,7 +347,10 @@ function selectZone(zoneId: string) {
 
 function openSpotMap() {
   store.selectedSpot = ''
-  if (sessionStore.session && spotSections.value[0]) changeFloor(spotSections.value[0].id)
+  if (spotSections.value[0] && (sessionStore.session
+    || !spotSections.value.some((section) => section.id === floor.value)
+    || spotPage.value >= spotPageCount.value)) changeFloor(spotSections.value[0].id)
+  saveSpotMapLocation()
   void router.push('/spots')
 }
 
@@ -319,6 +372,7 @@ function openMySpot() {
     spotPage.value = getSpotPageForId(section, current.spotId)
   }
   store.selectedSpot = ''
+  saveSpotMapLocation()
   void router.push('/spots')
 }
 
@@ -506,6 +560,7 @@ function changeFloor(value: string) {
   spotPage.value = 0
   store.selectedFloor = value
   store.selectedSpot = ''
+  if (isSpots.value) saveSpotMapLocation()
 }
 
 function changeSpotPage(direction: -1 | 1) {
@@ -513,6 +568,7 @@ function changeSpotPage(direction: -1 | 1) {
   if (nextPage < 0 || nextPage >= spotPageCount.value) return
   spotPage.value = nextPage
   store.selectedSpot = ''
+  saveSpotMapLocation()
 }
 
 onMounted(() => {
@@ -543,11 +599,11 @@ watch(
 
 // The spot map follows the zone chosen on the zones screen.
 watch(() => store.selectedZoneId, (zoneId) => {
-  if (!isSpots.value || !zoneId) return
+  if (!isSpots.value || restoreSpotLocationOnLoad || !zoneId) return
   floor.value = getSpotSections(selectedZone.value.id, selectedZone.value.name, selectedZone.value.capacity)[0]?.id ?? 'L1'
   spotPage.value = 0
   void store.loadSpots(zoneId)
-})
+}, { flush: 'sync' })
 
 // An operator reported the spot Available after the car left: the session is over; return to the home state.
 watch(() => sessionStore.endedElsewhere, (ended) => {
