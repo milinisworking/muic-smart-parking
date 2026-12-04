@@ -8,6 +8,11 @@ export const create: RequestHandler = async (req, res) => {
   res.status(201).json({ report })
 }
 
+export const permissions: RequestHandler = async (req, res) => {
+  const zoneIds = await service.listReportableZoneIds(req.user!.user_id, req.user!.role)
+  res.json({ zoneIds })
+}
+
 export const list: RequestHandler = async (req, res) => {
   const query = listSpotReportsQuerySchema.parse(req.query)
   res.json(await service.listSpotReports({ userId: req.user!.user_id, role: req.user!.role }, query))

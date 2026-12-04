@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   getPillarNumber,
   getPillarNumbersForPage,
+  getSpotPageForId,
   getSpotSections,
   getSpots,
 } from './spotLayout'
@@ -40,5 +41,13 @@ describe('parking spot layout', () => {
     expect(getPillarNumber(5)).toBe(2)
     expect(getPillarNumber(10)).toBe(3)
     expect(getPillarNumber(29)).toBe(6)
+  })
+
+  it('finds the map page for a spot in its section', () => {
+    const section = getSpotSections('phy', 'Faculty of Science (Physics) Parking', 90)[1]!
+
+    expect(getSpotPageForId(section, 'B-01')).toBe(0)
+    expect(getSpotPageForId(section, 'B-12')).toBe(1)
+    expect(getSpotPageForId(section, 'B-30')).toBe(2)
   })
 })

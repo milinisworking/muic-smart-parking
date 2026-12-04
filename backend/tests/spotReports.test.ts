@@ -12,6 +12,7 @@ vi.mock('../src/repositories/zones.repository.js', () => ({
 vi.mock('../src/repositories/spotReports.repository.js', () => ({
   insertSpotReport: vi.fn(),
   listSpotReports: vi.fn(),
+  listReportableZoneIds: vi.fn(),
 }))
 
 import { createApp } from '../src/app.js'
@@ -44,6 +45,27 @@ beforeEach(() => {
 })
 
 describe('operator spot reports', () => {
+  it('returns only the operator assigned zones', async () => {
+    vi.mocked(repo.listReportableZoneIds).mockResolvedValue([2])
+
+    const res = await request(app).get('/api/operator/spot-reports/permissions').set('Cookie', cookie())
+
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ zoneIds: ['2'] })
+    expect(repo.listReportableZoneIds).toHaveBeenCalledWith(7, 'OPERATOR')
+  })
+
+  it('allows admins to report in every active zone', async () => {
+    vi.mocked(authRepo.findUserById).mockResolvedValue(user('ADMIN'))
+    vi.mocked(repo.listReportableZoneIds).mockResolvedValue([1, 2])
+
+    const res = await request(app).get('/api/operator/spot-reports/permissions').set('Cookie', cookie())
+
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ zoneIds: ['1', '2'] })
+    expect(repo.listReportableZoneIds).toHaveBeenCalledWith(7, 'ADMIN')
+  })
+
   it('blocks unauthenticated users (401) and drivers (403) before anything is stored', async () => {
     expect((await request(app).post('/api/operator/spot-reports').send(valid)).status).toBe(401)
     vi.mocked(authRepo.findUserById).mockResolvedValue(user('DRIVER'))

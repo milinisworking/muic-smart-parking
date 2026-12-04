@@ -198,6 +198,13 @@ session; other drivers are never identified. 404 for an unknown zone.
 
 ## Operator spot reports
 
+### `GET /operator/spot-reports/permissions`
+
+Operator/admin only. Returns the active zone IDs the authenticated operator may report for:
+`{ "zoneIds": ["1"] }`. Admins receive all active zone IDs. The UI uses this list to give
+immediate feedback when an operator selects a building outside their assignment; the database
+remains authoritative when a report is submitted.
+
 ### `POST /operator/spot-reports`
 
 Operator/admin only (drivers 403, before anything is stored).

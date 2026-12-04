@@ -44,6 +44,11 @@ export function toSpotReportDto(row: repo.SpotReportRow): SpotReportDto {
   }
 }
 
+export async function listReportableZoneIds(userId: number, role: DbRole): Promise<string[]> {
+  const zoneIds = await repo.listReportableZoneIds(userId, role)
+  return zoneIds.map(String)
+}
+
 export async function submitSpotReport(userId: number, input: CreateSpotReportInput): Promise<SpotReportDto> {
   const zoneId = Number(input.zoneId)
   if (!(await zonesRepo.zoneExists(zoneId))) {

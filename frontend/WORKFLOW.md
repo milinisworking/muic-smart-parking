@@ -140,6 +140,15 @@ The spot-map availability must come from per-spot status, not from guessing
 which spot IDs correspond to a zone-wide available count. A stale, unknown,
 occupied, or already reserved/active spot is not reservable.
 
+When a driver has an unfinished session, **View my reserved spot** opens the
+map at that session's zone, section, and group; **View selected parking map**
+opens the currently selected zone without changing the session. Both maps are
+view-only. Keep spot selection disabled until the initial session check has
+completed, including while that check is still loading. Refreshing `/spots`
+restores only the viewed zone, section, and group from this tab's
+`sessionStorage`; session and availability data must still be loaded from the
+server, and no selected spot may be restored.
+
 With the real API the map comes only from per-spot inventory
 (`GET /zones/{id}/spots`). Only mock mode falls back to the mock zone count for
 spots nobody reported.
@@ -186,7 +195,11 @@ out** invalidates the authenticated session and returns to `/login`.
 
 On `/operator/update`:
 
-1. Select the parking building (Adithayathon or Physics).
+1. Select the parking building (Adithayathon or Physics). The UI warns when
+   the selected building is not assigned to the operator, but leaves it
+   selectable; the report can still be submitted and the database records it
+   as rejected for audit. If permissions cannot be loaded, the form stays
+   blocked until they can be verified.
 2. Select the section (`L1-L3` or `A-C`).
 3. Select a spot number. The section and number together identify a valid
    database slot, such as `L2-014` or `B-07`.
@@ -194,7 +207,13 @@ On `/operator/update`:
 5. Leave the observation time empty to use the moment of submission (the
    server stamps it), or enter an earlier time when reporting something seen
    before.
-6. Press **Submit spot report**.
+6. Press **Submit spot report**. The UI refreshes that building's spot
+   inventory first. If the same spot in the same section already has the
+   selected **Available** or **Occupied** status, confirm whether to submit
+   the duplicate report anyway; cancel returns to the form without submitting.
+   An active session counts as occupied for this warning. If the inventory
+   cannot be checked, the UI asks before continuing rather than silently
+   treating the spot as a duplicate or as different.
 
 The backend must authorize the operator, validate that the slot belongs to
 the selected building and section, validate the observation timestamp, and
