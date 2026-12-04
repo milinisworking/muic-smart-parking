@@ -147,7 +147,10 @@ view-only: no spot can be selected, a notice names the reserved spot, and
 the bottom button is **Go to My Parking** instead of Confirm. The home
 screen's **View my reserved spot** opens the map at the reserved spot's zone,
 section and page (with payment pending it reads **Continue to payment** and
-opens `/payment`).
+opens `/payment`). **View selected parking map** opens the selected zone's map
+in view-only mode without changing the unfinished session. Refreshing a spot map
+keeps the viewed car park, section, and group in that browser tab; spot and
+session status are reloaded from the server.
 
 With the real API the map comes only from per-spot inventory
 (`GET /zones/{id}/spots`). Only mock mode falls back to the mock zone count for

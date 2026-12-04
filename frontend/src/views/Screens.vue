@@ -160,10 +160,56 @@ const showSimulationBadge = computed(() => {
     || sources.some((sourceValue) => sourceValue === 'manual' || sourceValue === 'simulated')
 })
 const POLL_MS = 10_000
+const SPOT_MAP_LOCATION_KEY = 'parkly-spot-map-location'
 let pollTimer: number | undefined
 let pollingDelay = POLL_MS
 let clockTimer: number | undefined
 let isUnmounted = false
+let restoreSpotLocationOnLoad = isSpots.value
+
+function saveSpotMapLocation(): void {
+  if (!store.selectedZoneId) return
+  sessionStorage.setItem(SPOT_MAP_LOCATION_KEY, JSON.stringify({
+    zoneId: store.selectedZoneId,
+    section: floor.value,
+    page: spotPage.value,
+  }))
+}
+
+function restoreSpotMapLocation(): void {
+  const saved = sessionStorage.getItem(SPOT_MAP_LOCATION_KEY)
+  if (!saved) return
+  let location: unknown
+  try {
+    location = JSON.parse(saved)
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error
+    console.warn('Invalid saved parking map location', error)
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return
+  }
+  if (typeof location !== 'object' || location === null
+    || !('zoneId' in location) || typeof location.zoneId !== 'string'
+    || !('section' in location) || typeof location.section !== 'string'
+    || !('page' in location) || typeof location.page !== 'number'
+    || !Number.isInteger(location.page) || location.page < 0) {
+    console.warn('Invalid saved parking map location')
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return
+  }
+  const zone = store.zones.find((candidate) => candidate.id === location.zoneId)
+  const section = zone && getSpotSections(zone.id, zone.name, zone.capacity)
+    .find((candidate) => candidate.id === location.section)
+  if (!zone || !section || location.page >= getSpotPageCount(section)) {
+    console.warn('Saved parking map location is no longer available')
+    sessionStorage.removeItem(SPOT_MAP_LOCATION_KEY)
+    return
+  }
+  store.chooseZone(zone.id)
+  floor.value = section.id
+  store.selectedFloor = section.id
+  spotPage.value = location.page
+}
 
 function clearPoll(): void {
   if (pollTimer !== undefined) window.clearTimeout(pollTimer)
@@ -206,6 +252,10 @@ async function pollCurrentScreen(): Promise<void> {
     succeeded = await store.loadZone(route.params.id)
   } else if (isSpots.value) {
     if (!store.zonesLoaded) await store.loadZones()
+    if (restoreSpotLocationOnLoad && store.zonesLoaded && isSpots.value) {
+      restoreSpotMapLocation()
+      restoreSpotLocationOnLoad = false
+    }
     const [spotsOk, sessionOk] = await Promise.all([store.loadSpots(store.selectedZoneId), loadSession()])
     succeeded = spotsOk && sessionOk
   } else if (isSession.value || isPayment.value) {
@@ -297,6 +347,10 @@ function selectZone(zoneId: string) {
 
 function openSpotMap() {
   store.selectedSpot = ''
+  if (spotSections.value[0] && (sessionStore.session
+    || !spotSections.value.some((section) => section.id === floor.value)
+    || spotPage.value >= spotPageCount.value)) changeFloor(spotSections.value[0].id)
+  saveSpotMapLocation()
   void router.push('/spots')
 }
 
@@ -318,6 +372,7 @@ function openMySpot() {
     spotPage.value = getSpotPageForId(section, current.spotId)
   }
   store.selectedSpot = ''
+  saveSpotMapLocation()
   void router.push('/spots')
 }
 
@@ -505,6 +560,7 @@ function changeFloor(value: string) {
   spotPage.value = 0
   store.selectedFloor = value
   store.selectedSpot = ''
+  if (isSpots.value) saveSpotMapLocation()
 }
 
 function changeSpotPage(direction: -1 | 1) {
@@ -512,6 +568,7 @@ function changeSpotPage(direction: -1 | 1) {
   if (nextPage < 0 || nextPage >= spotPageCount.value) return
   spotPage.value = nextPage
   store.selectedSpot = ''
+  saveSpotMapLocation()
 }
 
 onMounted(() => {
@@ -542,11 +599,11 @@ watch(
 
 // The spot map follows the zone chosen on the zones screen.
 watch(() => store.selectedZoneId, (zoneId) => {
-  if (!isSpots.value || !zoneId) return
+  if (!isSpots.value || restoreSpotLocationOnLoad || !zoneId) return
   floor.value = getSpotSections(selectedZone.value.id, selectedZone.value.name, selectedZone.value.capacity)[0]?.id ?? 'L1'
   spotPage.value = 0
   void store.loadSpots(zoneId)
-})
+}, { flush: 'sync' })
 
 // An operator reported the spot Available after the car left: the session is over; return to the home state.
 watch(() => sessionStore.endedElsewhere, (ended) => {
@@ -677,6 +734,7 @@ onBeforeUnmount(() => {
       <div v-if="isDriver" class="bottom-action">
         <BaseButton v-if="sessionStore.session" @click="openMySpot">{{ sessionStore.session.status === 'payment_pending' ? 'Continue to payment' : 'View my reserved spot' }}</BaseButton>
         <BaseButton v-else :disabled="!selectedZone.id" @click="openSpotMap">Select Parking Spot</BaseButton>
+        <BaseButton v-if="sessionStore.session" class="mt-2" variant="secondary" :disabled="!selectedZone.id" @click="openSpotMap">View selected parking map</BaseButton>
       </div>
     </section>
 
@@ -714,7 +772,7 @@ onBeforeUnmount(() => {
     </section>
 
     <section v-else-if="isSpots" class="screen-content">
-      <div class="mb-4 flex items-start justify-between"><div><h1 class="page-title">Select a Spot</h1><p class="page-subtitle">{{ selectedZone.name }}</p></div><button class="text-link text-lg" aria-label="Back to zones" @click="router.push('/zones')">‹</button></div>
+      <div class="mb-4 flex items-start justify-between"><div><h1 class="page-title">{{ sessionStore.session ? 'Parking Map' : 'Select a Spot' }}</h1><p class="page-subtitle">{{ selectedZone.name }}</p></div><button class="text-link text-lg" aria-label="Back to zones" @click="router.push('/zones')">‹</button></div>
       <div class="spot-section-tabs" role="tablist" :aria-label="selectedZone.name + ' parking areas'">
         <button
           v-for="section in spotSections"
@@ -740,7 +798,8 @@ onBeforeUnmount(() => {
       <div class="legend"><span><i />Occupied</span><span v-if="sessionStore.session"><i class="legend-held" />Reserved by you</span><span><i class="legend-open" />Available</span><span><i class="legend-unknown" />Unknown / old</span><span><i class="legend-selected" />Selected</span></div>
       <p v-if="store.spotsError" class="text-center text-xs text-red-600" role="alert">{{ store.spotsError }}</p>
       <div v-if="sessionStore.session" class="suggestion" role="status">
-        You have reserved {{ sessionStore.session.spotId }} ({{ sessionStore.session.zoneName }}). One spot per driver — stop your session in My Parking before choosing another.
+        You have reserved {{ sessionStore.session.spotId }} ({{ sessionStore.session.zoneName }}). One spot per driver —
+        {{ sessionStore.session.status === 'payment_pending' ? 'complete payment before choosing another.' : 'stop your session in My Parking before choosing another.' }}
       </div>
       <div class="parking-map">
         <div class="spot-column">
@@ -778,11 +837,11 @@ onBeforeUnmount(() => {
       </div>
       <p class="spot-layout-note">Spot status comes from simulated operator reports (older than 10 min = unknown). It is not live sensor data.</p>
       <div class="summary-strip">
-        <div><strong>{{ store.selectedSpot || 'Choose a spot' }}</strong><small>{{ activeSpotSection.label }}<template v-if="selectedPillar"> · Pillar {{ String(selectedPillar).padStart(spotNumberDigits, '0') }}</template></small></div>
+        <div><strong>{{ store.selectedSpot || (sessionStore.session ? 'View-only map' : 'Choose a spot') }}</strong><small>{{ activeSpotSection.label }}<template v-if="selectedPillar"> · Pillar {{ String(selectedPillar).padStart(spotNumberDigits, '0') }}</template></small></div>
         <div class="text-right"><span class="font-semibold">{{ new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }}</span><small>{{ new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) }}</small></div>
       </div>
       <div class="bottom-action">
-        <BaseButton v-if="sessionStore.session" @click="openMyParking">Go to My Parking</BaseButton>
+        <BaseButton v-if="sessionStore.session" @click="openMyParking">{{ sessionStore.session.status === 'payment_pending' ? 'Continue to payment' : 'Go to My Parking' }}</BaseButton>
         <BaseButton v-else :disabled="!store.selectedSpot || confirmingSpot" @click="confirmSpot">{{ confirmingSpot ? 'Starting session…' : 'Confirm Parking Spot' }}</BaseButton>
       </div>
     </section>
