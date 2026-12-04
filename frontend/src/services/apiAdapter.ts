@@ -152,10 +152,11 @@ export const apiAdapter = {
   },
   async submitSpotReport(input: OperatorSpotReportInput): Promise<OperatorSpotReport> {
     if (USE_MOCK) return (await mockMode()).mockSubmitSpotReport(input)
-    const data: unknown = await apiRequest({ method: 'post', url: API_PATHS.spotReports, data: input })
+    const { note, ...requestInput } = input
+    const data: unknown = await apiRequest({ method: 'post', url: API_PATHS.spotReports, data: requestInput })
     const candidate = isRecord(data) && 'report' in data ? data.report : data
     if (!isOperatorSpotReport(candidate)) throw invalidPayload('spot report')
-    return candidate
+    return { ...candidate, note: note?.trim() || null }
   },
   async spotReports(filters: { page: number; pageSize: number; zoneId?: string; status?: string }): Promise<OperatorSpotReportResult> {
     if (USE_MOCK) return (await mockMode()).mockSpotReports(filters)

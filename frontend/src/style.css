@@ -139,6 +139,7 @@ button { cursor: pointer; }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { width: 7px; height: 7px; border-radius: 2px; background: #e1e5ed; }
 .legend .legend-selected { background: #7555ef; }
+.legend .legend-held { border: 1px solid #8c6bff; background: #efeaff; }
 .legend .legend-open { background: #a8dff2; }
 .legend .legend-unknown { border: 1px dashed #b6bdca; background: #fafbfc; }
 .summary-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; border-radius: 15px; background: #f6f7fb; padding: 12px; }

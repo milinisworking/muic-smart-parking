@@ -3,6 +3,7 @@ import {
   mockConfirmPayment,
   mockLogin,
   mockStartSession,
+  mockSpotReports,
   mockStopSession,
   mockSubmitSpotReport,
   mockZones,
@@ -73,6 +74,20 @@ describe('mock mode keeps zone data current after every change', () => {
     vi.setSystemTime(new Date(T0.getTime() + 60_000))
     await mockSubmitSpotReport({ zoneId: 'phy', sectionId: 'A', spotNumber: 1, available: false })
     expect((await phy()).available).toBe(4)
+  })
+
+  it('keeps an optional operator note on the report and in its history', async () => {
+    await asOperator()
+    const report = await mockSubmitSpotReport({
+      zoneId: 'phy',
+      sectionId: 'A',
+      spotNumber: 1,
+      available: false,
+      note: '  Vehicle still present  ',
+    })
+    expect(report.note).toBe('Vehicle still present')
+    const history = await mockSpotReports({ page: 1, pageSize: 10 })
+    expect(history.reports[0]?.note).toBe('Vehicle still present')
   })
 
   it('spots used earlier (A-02, A-03 by two accounts) stay current like every other spot, not "old data"', async () => {

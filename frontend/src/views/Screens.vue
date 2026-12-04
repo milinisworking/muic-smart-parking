@@ -83,6 +83,7 @@ const operatorZoneId = ref('')
 const operatorSectionId = ref('')
 const operatorSpotNumber = ref('')
 const operatorSpotAvailable = ref(true)
+const operatorNote = ref('')
 // Empty means "the moment the operator presses Submit" (stamped by the server). A value is an explicit earlier time.
 const observedAtOverride = ref('')
 const currentTime = ref(Date.now())
@@ -302,6 +303,12 @@ function selectZone(zoneId: string) {
 }
 
 function openSpotMap() {
+  const firstSection = getSpotSections(
+    selectedZone.value.id,
+    selectedZone.value.name,
+    selectedZone.value.capacity,
+  )[0]
+  if (firstSection) changeFloor(firstSection.id)
   store.selectedSpot = ''
   void router.push('/spots')
 }
@@ -427,12 +434,14 @@ async function operatorSubmit() {
       spotNumber,
       available: operatorSpotAvailable.value,
       ...(observedAt ? { observedAt } : {}),
+      ...(operatorNote.value.trim() ? { note: operatorNote.value.trim() } : {}),
     })
     const state = report.available ? 'Available' : 'Occupied'
     store.showToast(report.verdict === 'Accepted'
       ? `Saved ${report.spotId} as ${state}${report.releasedSessionId ? ' · parking session closed' : ''}`
       : `Rejected: ${report.reason}`)
     observedAtOverride.value = ''
+    operatorNote.value = ''
     await router.push('/operator/log')
   } catch (error: unknown) {
     const apiError = apiErrorFrom(error)
@@ -483,7 +492,7 @@ function spotLabel(spot: ParkingSpot): string {
   switch (info?.status) {
     case 'available': return spot.label
     case 'occupied': return 'Occupied'
-    case 'in_session': return info.heldByYou ? 'Yours' : 'Reserved'
+    case 'in_session': return info.heldByYou ? 'Yours' : 'Occupied'
     case 'stale': return 'Old data'
     default: return 'Unknown'
   }
@@ -514,6 +523,10 @@ watch(
   () => route.path,
   () => {
     clearPoll()
+    if (isSpots.value && !spotSections.value.some((section) => section.id === floor.value)) {
+      const firstSection = spotSections.value[0]
+      if (firstSection) changeFloor(firstSection.id)
+    }
     if (isZones.value || isZoneDetail.value || isSpots.value || isSession.value || isPayment.value
       || isOperatorLog.value || isOperatorUpdate.value) {
       pollingDelay = POLL_MS
@@ -785,7 +798,15 @@ onBeforeUnmount(() => {
         <span>Spots {{ spotPageRange }} of {{ activeSpotSection.spotCount }} · Group {{ spotPage + 1 }}/{{ spotPageCount }}</span>
         <button type="button" aria-label="Next group of parking spots" :disabled="spotPage + 1 >= spotPageCount" @click="changeSpotPage(1)">›</button>
       </div>
-      <div class="legend"><span><i />Occupied / reserved</span><span><i class="legend-open" />Available</span><span><i class="legend-unknown" />Unknown / old</span><span><i class="legend-selected" />Selected</span></div>
+      <div class="legend">
+        <span><i />Occupied</span>
+        <span><i class="legend-open" />Available</span>
+        <span><i class="legend-unknown" />Unknown / old</span>
+        <span>
+          <i :class="parkingMapReadOnly ? 'legend-held' : 'legend-selected'" />
+          {{ parkingMapReadOnly ? 'Reserved' : 'Selected' }}
+        </span>
+      </div>
       <p v-if="store.spotsError" class="text-center text-xs text-red-600" role="alert">{{ store.spotsError }}</p>
       <div class="parking-map">
         <div class="spot-column">
@@ -966,6 +987,15 @@ onBeforeUnmount(() => {
             <template v-else>Leave empty to use the moment you press Submit.</template>
           </p>
           <p v-if="reportFieldErrors.observedAt" class="text-right text-xs text-red-600">{{ reportFieldErrors.observedAt }}</p>
+          <label class="field-label mt-3" for="operator-note">Note (optional)</label>
+          <textarea
+            id="operator-note"
+            v-model="operatorNote"
+            class="field-input min-h-[76px] resize-y !bg-white"
+            maxlength="500"
+            placeholder="Add context for this status report"
+          />
+          <p class="m-0 text-right text-[10px] text-slate-400">{{ operatorNote.length }}/500</p>
         </UiCard>
         <p class="disclaimer">This is a manual demo report, not live sensor data. Reporting an occupied spot as Available closes the driver's session on it.</p>
         <div class="operator-actions">
@@ -999,6 +1029,7 @@ onBeforeUnmount(() => {
             <strong>{{ formatSpotCode(entry.sectionId, entry.spotNumber) }} · {{ entry.available ? 'Available' : 'Occupied' }}</strong>
             <small>Observed {{ reportTime(entry.observedAt) }} · {{ zoneName(entry.zoneId) }}</small>
             <small>{{ entry.verdict === 'Accepted' ? entry.reason : `${entry.reasonCode} — ${entry.reason}` }}</small>
+            <small v-if="entry.note">Note: {{ entry.note }}</small>
           </div>
           <span class="result-chip" :class="entry.verdict === 'Accepted' ? 'result-accepted' : 'result-rejected'">{{ entry.verdict }}</span>
         </div>
