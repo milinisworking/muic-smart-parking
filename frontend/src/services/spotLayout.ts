@@ -91,6 +91,7 @@ export function getSpotPageCount(section: SpotSection): number {
   return Math.ceil(section.spotCount / SPOTS_PER_PAGE)
 }
 
+// Page of the spot map (SPOTS_PER_PAGE spots per page) that shows this spot; 0 if it is not in the section.
 export function getSpotPageForId(section: SpotSection, spotId: string): number {
   const index = getSpots(section).findIndex((spot) => spot.id === spotId)
   return index < 0 ? 0 : Math.floor(index / SPOTS_PER_PAGE)
@@ -107,12 +108,6 @@ export function isAvailableByZoneSnapshot(
   availableCount: number,
 ): boolean {
   return section.availabilityOffset + spot.index < Math.max(0, availableCount)
-}
-
-// Page of the spot map (SPOTS_PER_PAGE spots per page) that shows this spot; 0 if it is not in the section.
-export function getSpotPageForId(section: SpotSection, spotId: string): number {
-  const index = getSpots(section).findIndex((spot) => spot.id === spotId)
-  return index < 0 ? 0 : Math.floor(index / SPOTS_PER_PAGE)
 }
 
 // Text on a spot of the map. A spot held by a session reads "Reserved" only for its holder; for every
