@@ -12,7 +12,7 @@ import { useAuthStore } from '../stores/auth'
 import { useParkingStore } from '../stores/parking'
 import { useSessionStore } from '../stores/session'
 import { apiAdapter } from '../services/apiAdapter'
-import { displayAvailable } from '../services/freshness'
+import { displayParked } from '../services/freshness'
 import { elapsedSeconds, formatDuration } from '../services/sessions'
 import {
   getPillarNumber,
@@ -833,19 +833,29 @@ onBeforeUnmount(() => {
       <div v-if="store.zonesLoading && store.zones.length === 0" class="grid gap-3" aria-label="Loading parking zones">
         <div v-for="item in 2" :key="item" class="loading-skeleton" />
       </div>
-      <div v-else-if="store.zonesError" class="ui-card text-center">
+      <div v-if="store.zonesError && store.zones.length === 0" class="ui-card text-center">
         <p class="text-sm text-red-600">{{ store.zonesError }}</p>
         <BaseButton variant="secondary" @click="store.loadZones()">Retry</BaseButton>
       </div>
-      <div v-else-if="store.zonesLoaded && store.zones.length === 0" class="ui-card text-center text-sm text-slate-500">No parking zones are available.</div>
-      <div v-if="!store.zonesLoading && !store.zonesError" class="zone-card-list">
+      <div v-if="store.zonesLoaded && store.zones.length === 0 && !store.zonesError" class="ui-card text-center text-sm text-slate-500">No parking zones are available.</div>
+      <div v-if="store.zonesError && store.zones.length > 0" class="mb-3 text-center text-xs text-amber-700" role="status">
+        Could not refresh parking data. Showing the last loaded information.
+      </div>
+      <div v-if="store.zones.length > 0" class="zone-card-list">
         <article v-for="zone in store.zones.slice(0, 2)" :key="zone.id" class="zone-tile" :class="{ selected: selectedZone.id === zone.id }">
           <button class="zone-select-card" type="button" :aria-pressed="selectedZone.id === zone.id" @click="selectZone(zone.id)">
             <div class="flex items-start justify-between gap-2">
               <strong>{{ zone.name }}</strong>
               <StatusBadge :status="zone.status" />
             </div>
-            <div class="zone-card-count">{{ displayAvailable(zone) }}<span> / {{ zone.capacity }}</span></div>
+            <div
+              class="zone-card-count"
+              :class="{ 'zone-card-count-stale': zone.status === 'Stale' || zone.status === 'Unknown' }"
+              :aria-label="`${zone.status === 'Stale' || zone.status === 'Unknown' ? 'Last known ' : ''}${displayParked(zone)} cars parked out of ${zone.capacity} spaces`"
+            >
+              {{ displayParked(zone) }}<span> / {{ zone.capacity }}</span>
+            </div>
+            <small>{{ zone.status === 'Stale' || zone.status === 'Unknown' ? 'Last known cars parked / total spaces' : 'Cars parked / total spaces' }}</small>
             <small v-if="zone.status === 'Stale'">Information is out of date</small>
             <small v-else-if="zone.status === 'Unknown'">No recent spot reports</small>
             <small v-else-if="zone.updatedMinutesAgo !== null">Updated {{ zone.updatedMinutesAgo }} min ago</small>
@@ -899,7 +909,11 @@ onBeforeUnmount(() => {
       </div>
       <div class="mt-3 flex justify-center"><StatusBadge :status="routeZone.status" /></div>
       <div class="detail-ring" :class="routeZone.status.toLowerCase()">
-        <div><strong>{{ displayAvailable(routeZone) }}/{{ routeZone.capacity }}</strong><span>{{ routeZone.status }}</span></div>
+          <div>
+            <strong :class="{ 'parked-count-stale': routeZone.status === 'Stale' || routeZone.status === 'Unknown' }">{{ displayParked(routeZone) }}/{{ routeZone.capacity }}</strong>
+            <span>{{ routeZone.status }}</span>
+            <small>{{ routeZone.status === 'Stale' || routeZone.status === 'Unknown' ? 'Last known cars parked / total spaces' : 'Cars parked / total spaces' }}</small>
+          </div>
       </div>
       <p class="freshness">{{ routeZone.updatedMinutesAgo === null ? 'Update time unknown' : `Latest report ${routeZone.updatedMinutesAgo} min ago` }}<small v-if="routeZone.status === 'Stale'">This information is out of date, so free spaces are not counted</small><small v-else-if="routeZone.status === 'Unknown'">Not enough recent reports to know the availability</small><small v-else-if="(routeZone.unknownSpots ?? 0) + (routeZone.staleSpots ?? 0) > 0">{{ (routeZone.unknownSpots ?? 0) + (routeZone.staleSpots ?? 0) }} spots have no recent report and are not counted</small></p>
       <div v-if="routeZone.status !== 'Available'" class="suggestion" role="status">

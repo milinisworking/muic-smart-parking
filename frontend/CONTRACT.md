@@ -91,6 +91,7 @@ Response:
       "name": "Aditayathorn Building Car Park",
       "capacity": 150,
       "available": 4,
+      "parked": 122,
       "observedAt": "2026-11-28T03:00:00.000Z",
       "source": "simulated",
       "code": "ADT",
@@ -114,6 +115,10 @@ client clock is the fallback. `observedAt` is the newest spot observation in the
 (no spot report yet). When `availabilityStatus` is present the client uses it and
 does not recompute freshness; the client rule is only a mock-mode fallback. `source` is displayed as `SIMULATION` only when it is `manual` or
 `simulated`.
+`parked` is the count of spots whose latest known report is Occupied, plus spots
+currently held by an active session. It includes stale reports as a last-known
+count and does not count spots with no report; the UI presents it in muted gray
+when the zone status is Stale or Unknown.
 
 ### `GET /zones/{id}`
 

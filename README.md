@@ -11,7 +11,10 @@ not measure real availability at MUIC and does not process real payments.**
 |---|---|---|---|
 | Milin Amornruttanadecha | _to fill in_ | _to fill in_ | Database (schema, data rules, mock data, DB tests); per-spot reports and parking sessions (DB rules, API, frontend wiring) with AI assistance; testing |
 | Aleksei Petukhov | _to fill in_ | _to fill in_ | _to fill in_ |
-| Pinyada Suthisopha-aphorn | _to fill in_ | _to fill in_ | Figma design, frontend |
+| Pinyada Suthisopha-aphorn | 6580511 | [pinyadasu](https://github.com/pinyadasu) | Scope and workflow planning; Figma design; Vue frontend scaffold, screens, spot-map navigation, and operator-report UX; supporting backend report-permission endpoint |
+
+- **Final presentation:** December 4, 2026.
+- **Final submission:** December 8, 2026.
 
 - **Intended users:** student/staff drivers looking for a space at the Aditayathorn building car park
   (ADT, 150 spaces on L1–L3) or the Physics open lot (PHY, 90 spaces in rows A–C); security staff

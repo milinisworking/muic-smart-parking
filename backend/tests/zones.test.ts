@@ -23,13 +23,13 @@ import { issueToken } from '../src/routes/auth/auth.service.js'
 const app = createApp()
 const cookie = () => `parkly_session=${issueToken(7)}`
 
-const counts = { occupied_count: 0, in_session_count: 0, stale_count: 0, unknown_count: 0 }
+const counts = { parked_count: 0, occupied_count: 0, in_session_count: 0, stale_count: 0, unknown_count: 0 }
 const rows: repo.ZoneRow[] = [
-  { ...counts, zone_id: 1, zone_code: 'ADT', zone_name: 'Aditayathorn', capacity: 150, available_count: 4, occupied_count: 146,
+  { ...counts, zone_id: 1, zone_code: 'ADT', zone_name: 'Aditayathorn', capacity: 150, available_count: 4, parked_count: 146, occupied_count: 146,
     latest_observed_at: new Date('2026-11-28T03:00:00Z'), availability_status: 'LIMITED' },
   { ...counts, zone_id: 2, zone_code: 'PHY', zone_name: 'Physics', capacity: 90, available_count: 0, unknown_count: 90,
     latest_observed_at: null, availability_status: 'UNKNOWN' },
-  { ...counts, zone_id: 3, zone_code: 'OLD', zone_name: 'Old lot', capacity: 2, available_count: 0, stale_count: 2,
+  { ...counts, zone_id: 3, zone_code: 'OLD', zone_name: 'Old lot', capacity: 2, available_count: 0, parked_count: 1, stale_count: 2,
     latest_observed_at: new Date('2026-11-28T02:00:00Z'), availability_status: 'STALE' },
 ]
 
@@ -57,9 +57,10 @@ describe('zones', () => {
     expect(res.body.freshnessThresholdMinutes).toBe(10)
     expect(res.body.zones[0]).toMatchObject({
       id: '1', name: 'Aditayathorn', capacity: 150, available: 4, observedAt: '2026-11-28T03:00:00.000Z',
-      source: 'simulated', availabilityStatus: 'LIMITED', freshness: 'FRESH', occupied: 146,
+      source: 'simulated', availabilityStatus: 'LIMITED', freshness: 'FRESH', occupied: 146, parked: 146,
     })
     expect(res.body.zones[1]).toMatchObject({ id: '2', available: 0, observedAt: null, source: 'unknown', availabilityStatus: 'UNKNOWN', unknown: 90 })
+    expect(res.body.zones[2]).toMatchObject({ parked: 1, availabilityStatus: 'STALE' })
   })
 
   it('passes the database status through, so STALE and UNKNOWN are never turned into FULL', async () => {

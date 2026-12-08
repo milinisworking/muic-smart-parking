@@ -71,3 +71,10 @@ export function freshnessThreshold(serverValue: number | null, envValue: string 
 export function displayAvailable(zone: Pick<ApiZone, 'status' | 'available'>): string {
   return zone.status === 'Available' || zone.status === 'Full' ? String(zone.available) : '–'
 }
+
+/** Show known occupied spots (including active sessions), excluding stale/unknown spots. */
+export function displayParked(zone: Pick<ApiZone, 'capacity' | 'available' | 'parked' | 'staleSpots' | 'unknownSpots'>): string {
+  const parked = zone.parked
+    ?? zone.capacity - zone.available - (zone.staleSpots ?? 0) - (zone.unknownSpots ?? 0)
+  return String(Math.max(0, parked))
+}

@@ -5,6 +5,7 @@ export interface ZoneDto {
   name: string
   capacity: number
   available: number
+  parked: number
   observedAt: string | null
   source: string
   code: string
@@ -49,6 +50,7 @@ export function toZoneDto(row: repo.ZoneRow): ZoneDto {
     name: row.zone_name,
     capacity: row.capacity,
     available: row.available_count,
+    parked: row.parked_count,
     observedAt: row.latest_observed_at ? row.latest_observed_at.toISOString() : null,
     // Every spot report is simulated or manual demo data; never "live".
     source: row.latest_observed_at ? 'simulated' : 'unknown',
