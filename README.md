@@ -65,30 +65,66 @@ Operator reports spot L2-014 "Available"  →  stored in PostgreSQL (validated b
 
 ### Install and run (database → backend → frontend)
 
-```bash
-cp .env.example .env                       # root: database password (never commit .env)
-DB_PORT=5434 docker compose up -d          # PostgreSQL 16 on localhost:5434 with schema, rules and seed
-                                           # PowerShell: $env:DB_PORT='5434'; docker compose up -d
-cd backend
-cp .env.example .env                       # set JWT_SECRET; DATABASE_URL already uses port 5434 (match DB_PORT)
-npm install
-npm run seed:demo                          # dev only: password "demo-pass-123" for the seeded accounts
-npm run seed:spots:watch                   # dev only: simulated spot data, kept fresh every 60 s while it runs
-                                           # (in its own terminal; stop it to demonstrate Stale after 10 min)
-npm run dev                                # API on http://localhost:8000/api
+The app runs only on your own computer (it is not hosted). You need **Docker Desktop running**
+and **four terminals**, all opened in the project folder. Commands are for PowerShell on Windows;
+on macOS/Linux use `cp` instead of `Copy-Item` and `DB_PORT=5434 docker compose up -d`.
 
-cd ../frontend
-cp .env.example .env                       # uses the real API by default (VITE_USE_MOCK=false)
-npm install
-npm run dev                                # open http://localhost:3000
+**First time only** (any terminal): create the three `.env` files from the examples and install packages.
+
+```powershell
+Copy-Item .env.example .env                    # database password (never commit .env)
+Copy-Item backend/.env.example backend/.env    # then set JWT_SECRET to a long random string
+Copy-Item frontend/.env.example frontend/.env  # real API by default (VITE_USE_MOCK=false)
+cd backend;  npm install; cd ..
+cd frontend; npm install; cd ..
 ```
 
-If `docker compose up` fails with "401 Unauthorized" from Docker Hub, sign in to Docker Desktop again, or pull the
-same official image from the AWS mirror: `docker pull public.ecr.aws/docker/library/postgres:16` then
-`docker tag public.ecr.aws/docker/library/postgres:16 postgres:16`.
+**Terminal 1 — database** (PostgreSQL 16 in Docker on `localhost:5434`, loaded with
+`database/01–05_*.sql`; runs in the background, so this terminal is free afterwards):
 
-`docker compose down -v` wipes the database; the next `up` reloads `database/01–05_*.sql`.
-Use two browser profiles (or an incognito window) to be a driver and an operator at the same time.
+```powershell
+$env:DB_PORT='5434'; docker compose up -d
+docker ps                                      # muic-parking-db should be "Up"
+```
+
+**Terminal 2 — backend API** (`http://localhost:8000/api`; leave it running):
+
+```powershell
+cd backend
+npm run seed:demo                              # first time only: password "demo-pass-123" for the test accounts
+npm run dev
+```
+
+**Terminal 3 — simulated spot data** (keeps spot data fresh every 60 s; leave it running.
+Without it all spots turn Stale 10 minutes after the last report; stop it to demonstrate Stale):
+
+```powershell
+cd backend
+npm run seed:spots:watch
+```
+
+**Terminal 4 — frontend** (leave it running):
+
+```powershell
+cd frontend
+npm run dev                                    # then open http://localhost:3000
+```
+
+Log in with a test account from the table below. To be a driver and an operator at the same time,
+use two browser profiles or an incognito window.
+
+**To stop:** press `Ctrl+C` in terminals 2–4, then `docker compose down` (keeps the data) or
+`docker compose down -v` (wipes it; the next `up` reloads `database/01–05_*.sql`).
+
+**If something fails:**
+
+- Backend or seed script says `ECONNREFUSED ... 5434`: Docker Desktop is not running, or Terminal 1
+  was not run. Start Docker Desktop and run Terminal 1 again.
+- Port 5434 is already used on your computer: pick another port for `DB_PORT` and change the port in
+  `DATABASE_URL` in `backend/.env` to match.
+- If `docker compose up` fails with "401 Unauthorized" from Docker Hub: sign in to Docker Desktop again, or pull the
+  same official image from the AWS mirror: `docker pull public.ecr.aws/docker/library/postgres:16` then
+  `docker tag public.ecr.aws/docker/library/postgres:16 postgres:16`.
 
 ### Test
 
