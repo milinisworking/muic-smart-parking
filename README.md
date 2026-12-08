@@ -48,6 +48,9 @@ Operator reports spot L2-014 "Available"  →  stored in PostgreSQL (validated b
   - At most one unfinished session per driver and per spot, also under simultaneous requests.
   - A session ends only when the driver confirms payment or an operator reports the spot
     Available (observed after the session started). Closing the browser or time passing does not end it.
+  - Demo fee: the first 5 minutes are free (฿0); after that the driver pays ฿20 per started hour,
+    counted from the start of the session (5:01 → ฿20, 1:00:01 → ฿40). The fee is a demo amount;
+    nothing is charged.
   - Another zone is suggested only if its data is fresh and shows free spaces; otherwise the UI
     says "No reliable alternative is known".
 - **Simulations and exclusions:** spot data is simulated (`npm run seed:spots`) or entered manually;
@@ -161,7 +164,7 @@ mock mode (`VITE_USE_MOCK=true`, no backend) the operator login is `operator1@gm
 database/   PostgreSQL schema, rules, mock seed, spot/session rules, SQL tests  → database/README.md
 backend/    Express + TypeScript API                                             → backend/README.md
 frontend/   Parkly Vue frontend (driver + operator)                              → frontend/README.md
-docs/       Reports, diagrams, user-feedback notes
+docs/       Diagrams (operator-zone-permission-flow.svg)
 AGENTS.md   instructions for AI assistants · PLAN.md plan and progress · EVIDENCE.md checks and decisions
 ```
 

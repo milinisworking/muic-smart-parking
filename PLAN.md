@@ -76,6 +76,12 @@ left) → the spot is released and the driver is back on the home screen.
 | 4 Dec report log | Milin found that rejected reports vanished from "All": the simulated sensor heartbeat flooded the log. The operator report log now lists only reports typed in by operators; simulated reports still drive availability (EVIDENCE B12). |
 | 4 Dec spot map | Decided by Milin after manual testing: on the spot map the driver's own held spot reads "Reserved" and a spot held by another driver reads "Occupied" (before: "Yours" / "Reserved"). With an open session, the home button opens the spot map at the driver's reserved spot instead of My Parking; there no other spot can be chosen (one session per driver) and a button leads to My Parking to stop and pay (EVIDENCE B13). |
 | 4 Dec tab identity | Milin's B13 test showed a newly opened tab still followed the shared cookie (whoever logged in last). `GET /auth/me` now also returns the token, which the tab keeps, so every tab stays the account it opened with (EVIDENCE B14). |
+| 3 Dec spot-report proposal | Pinyada proposed operator reports for individual spots instead of zone counts (`backend/GUIDE_SCOPE.md`, `0f98c0e`); the team agreed the expanded scope on 3 Dec and Milin implemented it (`09bd8d7`, `eeb8585`, `097a88f`) (EVIDENCE B22). |
+| 4 Dec operator permissions | Pinyada added `GET /operator/spot-reports/permissions`; the operator form warns about a building the operator is not assigned to, while the server still enforces it (`4a4cb2c`, EVIDENCE B15). |
+| 4 Dec repeated reports | Pinyada: reporting the status a spot already has asks for confirmation first; repeated reports stay allowed (`4a4cb2c`, EVIDENCE B16). |
+| 8 Dec parked count | Pinyada: zone cards show parked cars out of capacity (e.g. 90/90 when full) instead of free spaces; stale counts are shown in gray as last-known data (`57745f7`, EVIDENCE B17). |
+| 8 Dec polling display | Pinyada: zone cards stay visible during the 10 s background refresh instead of clearing (`57745f7`, EVIDENCE B18). |
+| 8 Dec final checks | Every README test command rerun on the final code: SQL 31 + 59 + 64 + 26, backend 45, frontend 48, all pass (EVIDENCE "Final check summary"). |
 
-Remaining work: checkpoint update (26 Nov) in EVIDENCE.md. A proxy user session (two family members) is recorded.
-All three member entries and the final status (8 Dec) are written.
+Remaining work: none planned before submission. The checkpoint update, proxy user sessions, member
+entries and final status are recorded in EVIDENCE.md; unfinished behaviour is listed in its Final status.
