@@ -7,11 +7,11 @@ not measure real availability at MUIC and does not process real payments.**
 
 ## Team and purpose
 
-| Member | Student ID | GitHub | Main part |
-|---|---|---|---|
-| Milin Amornruttanadecha | _to fill in_ | _to fill in_ | Database (schema, data rules, mock data, DB tests); per-spot reports and parking sessions (DB rules, API, frontend wiring) with AI assistance; testing |
-| Aleksei Petukhov | _to fill in_ | _to fill in_ | _to fill in_ |
-| Pinyada Suthisopha-aphorn | 6580511 | [pinyadasu](https://github.com/pinyadasu) | Scope and workflow planning; Figma design; Vue frontend scaffold, screens, spot-map navigation, and operator-report UX; supporting backend report-permission endpoint |
+| Member                    | Student ID   | GitHub                                              | Main part                                                                                                                                                                                                                                                                         |
+| ------------------------- | ------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Milin Amornruttanadecha   | 6480303      | [milinisworking](https://github.com/milinisworking) | Repository setup and PR merging; database (schema, data rules, mock data, DB tests); per-spot reports and parking sessions (DB rules, API, frontend wiring) with AI assistance; demo fee rule and multi-account fixes; testing (SQL, mutation, integration, manual browser tests) |
+| Aleksei Petukhov          | _to fill in_ | _to fill in_                                        | _to fill in_                                                                                                                                                                                                                                                                      |
+| Pinyada Suthisopha-aphorn | 6580511      | [pinyadasu](https://github.com/pinyadasu)           | Scope and workflow planning; Figma design; Vue frontend scaffold, screens, spot-map navigation, and operator-report UX; supporting backend report-permission endpoint                                                                                                             |
 
 - **Final presentation:** December 4, 2026.
 - **Final submission:** December 8, 2026.
@@ -109,12 +109,12 @@ cd ../frontend && npm run type-check && npm run lint && npm test && npm run buil
 
 ### Sample data and test accounts (development only, all fictional)
 
-| Role | Email | Password |
-|---|---|---|
-| Operator (ADT) | `somchai.boo@muic-parking.mock` | `demo-pass-123` |
-| Operator (PHY) | `wanchai.tho@muic-parking.mock` | `demo-pass-123` |
-| Admin (all zones) | `kittipong.sae@muic-parking.mock` | `demo-pass-123` |
-| Driver | `napat.sri@student.muic-parking.mock` | `demo-pass-123` |
+| Role              | Email                                 | Password        |
+| ----------------- | ------------------------------------- | --------------- |
+| Operator (ADT)    | `somchai.boo@muic-parking.mock`       | `demo-pass-123` |
+| Operator (PHY)    | `wanchai.tho@muic-parking.mock`       | `demo-pass-123` |
+| Admin (all zones) | `kittipong.sae@muic-parking.mock`     | `demo-pass-123` |
+| Driver            | `napat.sri@student.muic-parking.mock` | `demo-pass-123` |
 
 Passwords exist only after `npm run seed:demo`. You can also sign up as a new driver. In frontend
 mock mode (`VITE_USE_MOCK=true`, no backend) the operator login is `operator1@gmail.com` / `123456789`.
@@ -161,10 +161,10 @@ schemas validate input, middleware handles login, permissions and errors. Busine
 
 ## How we work with Git
 
-* `main` always works. Nobody pushes directly to it.
-* Make a branch per task: `db/...`, `backend/...`, `frontend/...`
-* Open a Pull Request and ask one teammate to review it before merging.
-* Commit messages say what changed, e.g. `db: reject out-of-order reports`.
+- `main` always works. Nobody pushes directly to it.
+- Make a branch per task: `db/...`, `backend/...`, `frontend/...`
+- Open a Pull Request and ask one teammate to review it before merging.
+- Commit messages say what changed, e.g. `db: reject out-of-order reports`.
 
 ```bash
 git checkout main && git pull
