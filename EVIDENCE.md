@@ -92,10 +92,25 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   (`VITE_USE_MOCK=false`), retested and found no further problems. The individual steps were not
   written down; a recorded walkthrough with a user/proxy is still planned (see User feedback).
 
-### B7. Do the database tests actually catch mistakes? (mutation testing)
+### B7. Do the tests actually catch mistakes? Checking the AI's work (mutation testing; Milin, 3–4 Dec)
 
-- Method: nine deliberate bugs were planted one at a time in a copy of `04_spots_sessions.sql`, each
-  loaded into a throwaway database, and both spot/session test files were run against it.
+- Why this check: most of the Phase B code and tests were written by Claude Code from my
+  specification. A passing test only means something if it would **fail** when the rule is broken,
+  so I did not accept the AI's tests or its "all tests pass" reports at face value. Before
+  implementation I wrote these constraints into `AGENTS.md` (commit `43766e1`) so the AI had to
+  follow them, and I checked its work against them:
+  - business rules (validation, freshness, Full/Stale/Unknown, session conflicts) live only in the
+    database and must not be re-implemented in TypeScript;
+  - the expected outcome of a check is written in EVIDENCE.md **before** the test code is generated;
+  - in SQL tests, an action and the check of its effect must be two statements, never one;
+  - every new rule is mutation-tested: plant a bug, confirm that a test fails;
+  - results are reported honestly, including checks that could not be run; data is never claimed to
+    be real and a payment is never claimed to be verified.
+- Method: deliberate bugs were planted one at a time in a copy of `04_spots_sessions.sql`; each copy
+  was loaded into a throwaway database and both spot/session test files were run against it. The
+  first nine bugs were planted on 3 Dec; two more were added after the B8 and B9 fixes. The runs were
+  carried out by Claude Code following the rule above; I reviewed each result and which check caught
+  the bug.
 
 | Planted bug                                                   | Caught by |
 | ------------------------------------------------------------- | --------- |
@@ -112,11 +127,39 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
 | Heartbeat also re-confirms spots held by a session (B9)       | E55       |
 
 - Actual result: **11/11 caught**.
-- Correction found while doing this: some checks combined "do X" and "nothing changed" in one SQL
-  statement. One statement reads a single snapshot, so the "nothing changed" part could not see what X
-  did — those checks (old 32, 37, E07, E09) would have passed even with a bug. Every such check was
-  split into two statements (32a/b, 37a/b, E07a/b, E09a/b, …). The "rejected report releases the
-  session" bug is only caught because of this fix.
+- **AI test error found by this check:** some of the AI-written checks combined "do X" and "check that
+  nothing changed" in one SQL statement. One statement reads a single snapshot of the database, so
+  the "nothing changed" part could not see what X did — those checks (old 32, 37, E07, E09) passed
+  even when the rule was broken. In the first run the planted "rejected report releases the session"
+  bug went **unnoticed**. Every such check was split into two statements (32a/b, 37a/b, E07a/b,
+  E09a/b, …), and the same bug is now caught by E07b. Without this check the test suite would have
+  reported success for a broken rule.
+- **The same rule for every later fix (4 Dec):** each fix from my browser testing also got a planted
+  bug before I accepted it.
+
+| Fix | Planted bug | Result |
+|---|---|---|
+| B10 per-tab accounts | read the cookie before the Bearer token again | new `auth.test.ts` case fails — caught |
+| B11 demo fee | free limit `<=` → `<`; free minutes cost ฿20; `ceil` → `floor` | F03, F01, F04 fail — 3/3 caught |
+| B12 report log | remove the operator-only filter | integration test fails (`total` 245 instead of 7) — caught |
+| B13 Reserved label | show "Reserved" to other drivers again | `spotLayout.test.ts` fails — caught |
+| B14 new tab identity | `/auth/me` without the token; frontend not saving it | backend and frontend tests fail — 2/2 caught |
+
+- **Problems in AI-written code that only my rechecking found** (the automated tests passed in every
+  case, so these would have gone unnoticed if I had trusted them):
+
+| What the AI had produced | How I found it | Result |
+|---|---|---|
+| SQL checks that could never fail (one snapshot) | mutation testing (above) | split into two statements; bug now caught |
+| Frontend called data stale after 11 whole minutes, database after 10:00 | comparing frontend and database rules in the 3 Dec review | frontend shows the server status (B2) |
+| A spot freed by a finished session showed "Stale" | my browser test as driver + operator | finished session counts as fresh information (B8) |
+| The B9 sensor heartbeat (an AI fix) flooded the report log, so rejected reports vanished from "All" | my browser test as operator | log lists only operator reports (B12) |
+| The B10 per-tab fix was incomplete: newly opened tabs still followed the shared cookie | my two-account retest of B13 **failed** | `/auth/me` returns the token (B14); retest passed |
+
+- Interpretation: the automated tests are trustworthy for the rules listed above because each one has
+  been shown to fail when its rule is broken. Mutation testing only covers the bugs we thought of, so
+  it does not prove the absence of other bugs, and the screen behaviour in B13 (view-only map,
+  buttons) has no automated test.
 
 ### B8. Data is current right after every change (found by Milin testing the website, 3 Dec)
 
@@ -430,6 +473,23 @@ duplicate report flows`). This is a permission-feedback UX check; it does not re
 - Evidence: `database/04_spots_sessions.sql`, `backend/src/routes/operatorReports/spotReports.*`,
   `frontend/src/services/spotLayout.ts`, and commits `09bd8d7`, `eeb8585` and `097a88f`.
 
+### Manual walkthrough of the main workflow (Milin, 8 Dec)
+
+- Behaviour checked: the full driver/operator workflow in the browser against the real API and
+  database (`VITE_USE_MOCK=false`), using the seeded test accounts.
+- Expected outcome: an operator's accepted report becomes visible to drivers; a driver can hold one
+  spot, which other drivers see as Occupied; stopping within the first 5 minutes costs ฿0 (B11); after
+  the payment is confirmed the spot is free again.
+- Steps and what I saw:
+  1. Operator prasert reports Physics A-07 Available → accepted.
+  2. Driver napat opens Physics on the spot map → A-07 shows Available.
+  3. Napat takes A-07 → the session appears in My Parking.
+  4. A second driver views A-07 → shows Occupied.
+  5. Napat presses Stop after 2 minutes → fee shown: ฿0.
+  6. Napat confirms the payment → session complete with a ฿0 fee.
+  7. A-07 on the map afterwards → shows Available.
+- Actual result: **pass**; every step showed the expected result.
+
 ### Check summary (3 Dec, after Phase B)
 
 | Check                                       | Command                                               | Result                                                                     |
@@ -587,7 +647,7 @@ Member contributions and supporting evidence:
 
 | #   | Date             | Type                                       | Problem or task                                                                                                                                                                                                           | What I did / evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | --- | ---------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | 25 Nov – 4 Dec   | Repository and team integration            | The team needed a shared repository and a consistent project structure so everyone could work on the same codebase.                                                                                                       | Created the shared GitHub repository (`milinisworking/muic-smart-parking`) and the initial project structure. I also reviewed and merged pull requests #2–#6 and resolved a merge conflict between `main` and my fee branch on 4 Dec (`826b7bc`), making sure both sets of changes were kept.                                                                                                                                                                                                                    |
+| 1   | 25 Nov – 4 Dec   | Repository and team integration            | The team needed a shared repository and a consistent project structure so everyone could work on the same codebase.                                                                                                       | Created the shared GitHub repository (`milinisworking/muic-smart-parking`) and the initial project structure. I opened and merged my own pull requests #2–#6, #13 and #14, and resolved a merge conflict between `main` and my fee branch on 4 Dec (`826b7bc`), making sure both sets of changes were kept.                                                                                                                                                                                                                    |
 | 2   | 25 Nov (Phase A) | Database development                       | The project needed a database to store parking information, validate operator reports and calculate whether parking information was still reliable.                                                                       | Designed the initial `parking` database schema, report-validation trigger, freshness and availability functions, recommendation rule and simulated test data. I also created 31 SQL checks based on instructor feedback and configured `docker-compose.yml`. See commit `46617cb`.                                                                                                                                                                                                                               |
 | 3   | 3 Dec            | Repository review and workflow planning    | The existing operator-to-driver workflow was not working properly when the website used the real backend API. There were also conflicting project documents describing which features were included in the project.       | Reviewed the repository using Claude Code and ran the existing checks. I found that the operator form could not submit reports in real-API mode, the project documents disagreed about the required scope, and the frontend and database used different rules for stale information. I proposed implementing the complete spot-report and parking-session workflow instead of returning to the old zone-count form. The team agreed on the expanded scope.                                                       |
 | 4   | 3 Dec            | Database, backend and frontend development | The original workflow mainly showed the number of available spaces. It did not provide the complete process for drivers to choose a specific parking spot, start a parking session and finish parking.                    | Prepared the technical requirements and used Claude Code to implement the expanded workflow. This included database rules for individual parking spots and sessions, backend API endpoints, and connecting the frontend screens to the real API. The implementation is documented in commits `09bd8d7`, `eeb8585` and `097a88f`.                                                                                                                                                                                 |
@@ -595,12 +655,14 @@ Member contributions and supporting evidence:
 | 6   | 4 Dec            | Parking fee rule                           | The original fee calculation charged ฿20 even when a driver parked for less than five minutes. This was not the intended behaviour.                                                                                       | Decided to make the first five minutes free, followed by ฿20 for each started hour. Updated the database fee function and the frontend mock calculation to use the same rule. Added 26 SQL checks and 10 frontend fee tests to verify the calculation, including the exact five-minute and hourly boundaries. See B11 and commit `fc8ec43`.                                                                                                                                                                      |
 | 7   | 3–4 Dec          | Testing and verification                   | Passing tests alone did not always prove that the database rules were working correctly. Some tests could pass even when an actual bug was present.                                                                       | Checked the SQL tests with mutation testing, run with Claude Code: incorrect rules were deliberately planted to see whether the tests could detect them. I found that some tests were checking both an action and its expected result in the same SQL statement, so they could not properly detect changes made by that action. These checks were split into separate statements and the tests were rerun. The final mutation checks caught all 11 planted database bugs and all 3 planted fee-calculation bugs. |
 | 8   | 3 Dec            | Environment and integration                | The development computer already had PostgreSQL 12 using port 5432, and Docker Hub initially refused to download the PostgreSQL image. This made it difficult to run the project using the intended database setup.       | Set up the project database using PostgreSQL 16 in Docker on port 5434 to avoid conflicting with the computer's existing database. When Docker Hub returned a 401 Unauthorized error, I downloaded the same official image from the AWS public mirror instead. I also updated `backend/.env.example` to use the correct port.                                                                                                                                                                                    |
+| 9 | 3–4 Dec | Documentation and API contract | Every change to the API or the rules had to reach the frontend owner and the AI assistant, or the frontend and backend would drift apart. | Wrote `database/README.md` (how the database rules work and how to run the tests) and the project rules in `AGENTS.md` (rules stay in the database, reports are append-only, never claim real data or verified payments). Updated `frontend/CONTRACT.md` in the same commit as every API change (`bdda682`, `fc8ec43`, `cb079c5`, `7841201`), so the frontend always had the current request and response shapes. |
+| 10 | 4 and 8 Dec | Manual walkthrough and proxy user feedback | The workflow needed a written manual check and feedback from someone outside the team. | Ran a 7-step manual walkthrough of the whole workflow against the real API (operator report → driver takes spot → other driver sees Occupied → Stop at 2 min, ฿0 → confirm → spot Available again): pass. Ran a proxy session with my brother as a driver; he finished the task and noticed the free first 5 minutes. See "Manual walkthrough of the main workflow" and User feedback. |
 
 #### My technical contribution
 
 - **Repository setup and team integration:**
   - Created the shared GitHub repository (`milinisworking/muic-smart-parking`) and the initial project structure.
-  - Reviewed and merged pull requests #2, #3, #4, #5 and #6 to bring the team's changes together.
+  - Opened and merged pull requests #2, #3, #4, #5, #6, #13 and #14 for my own branches, bringing my database, backend, frontend and documentation work into `main`.
   - Resolved the merge conflict between `main` and my fee branch on 4 Dec (`826b7bc`), making sure that the changes from both sides were preserved.
 
 - **Database development (Phase A):**
@@ -637,6 +699,8 @@ Member contributions and supporting evidence:
 
     I also made the observation time default to the moment the operator submits the report, instead of using the time when the page was first opened. This prevents an old timestamp from being submitted if the operator leaves the form open for a long time. Another small improvement was adding the message "No reliable alternative is known" when the system cannot recommend another suitable zone.
 
+    The same commit fixed two problems found in the 3 Dec review: the frontend now shows the server's Fresh/Stale/Unknown status instead of its own rule, which had treated a report as stale only after 11 whole minutes while the database says after 10:00 (B2); and the old browser-only session store, which never recorded its owner and could leak a session between accounts in one tab, was replaced by a store that reads the session from the API. In mock mode (no backend) the mock API now follows the same rules as the database, and tests were added for the session store, the response guards and the mock flows.
+
   - **Configuration and documentation:** Changed the frontend configuration so the real API is used by default (`VITE_USE_MOCK=false`) and configured `backend/.env.example` to connect to the Docker database on port 5434. I also updated the README, AGENTS, PLAN, EVIDENCE and CONTRACT documents to match the expanded workflow (commits `43766e1` and `c12acb9`).
 
 - **Fixes found through my own browser testing (3–4 Dec):**
@@ -669,17 +733,19 @@ Member contributions and supporting evidence:
 
 - **My own browser testing:** Tested the website as both a driver and an operator. These tests helped me find B8–B14. One example was B13: when I retested the reservation display using two accounts, both accounts showed the same reserved spot. This revealed another authentication problem involving newly opened browser tabs (B14). I tested the website again after the fix and confirmed that the accounts remained separate.
 
-- **The SQL tests generated with AI assistance:** I reviewed the SQL tests instead of assuming that passing tests meant the rules were correct. Mutation testing showed that four checks combined an action and a check for whether anything changed in the same SQL statement. Because a SQL statement reads from a single snapshot, these checks could not properly detect the changes made by the action. For example, a rejected report could incorrectly release a parking session without the test noticing it. I had these checks split into separate statements and confirmed that the incorrect behaviour was then detected.
+- **Checking the AI's work (B7):** I put a lot of my time and energy into checking what Claude Code produced, because a passing test written by the same AI that wrote the code proves very little. Before implementation I wrote the constraints the AI had to follow into `AGENTS.md`: rules stay in the database, the expected outcome is written before the test, an action and its check are two SQL statements, every new rule is mutation-tested, and results are reported honestly. I then checked the SQL rules and tests against those constraints. Mutation testing showed that four AI-written checks combined an action and a check for whether anything changed in the same SQL statement. Because a SQL statement reads from a single snapshot, these checks could never fail: a planted bug where a rejected report releases a parking session went unnoticed. I had these checks split into separate statements and confirmed the bug was then caught. I kept applying the same rule to every later fix: each of B10–B14 had a planted bug that its new test caught before I accepted it (11/11 for the spot/session rules, 3/3 for the fee rule). My browser retests also found three AI fixes that passed every automated test but were wrong or incomplete: the Stale-after-release problem (B8), the report log flooded by the AI's own heartbeat fix (B12), and the B10 per-tab fix that missed newly opened tabs (B14). The full list is in B7.
 
 - **Frontend configuration:** I also discovered that I had initially been testing the website in mock mode (`VITE_USE_MOCK=true`) by mistake. This meant I was not actually testing the real backend and database. I switched the website to use the real API and made this the default configuration.
+
+- **The whole workflow by hand and with a proxy user (8 Dec):** I walked through the main workflow myself as an operator and two drivers (7 steps, all pass), and ran a proxy session with my brother; see the manual walkthrough and User feedback.
 
 #### My decisions and reasons
 
 - **Implement the full parking spot and session workflow:** I chose to continue with individual spot selection and parking sessions rather than returning to the old zone-count form. Showing only the number of available spaces would not allow drivers to choose a specific spot or manage their parking session. Pinyada's `GUIDE_SCOPE.md` initially proposed this expanded workflow, and the team agreed on the scope together on 3 Dec.
 
-- **Keep the main business rules in the database:** I decided that important rules, such as reservation conflicts, report validation and parking availability, should be handled by PostgreSQL instead of being separately calculated by the frontend or backend. This helps prevent different parts of the application from showing conflicting results and allows the rules to be tested directly using a controlled clock.
+- **Keep the main business rules in the database:** I wanted the rules to be in one place so the zone list, spot map and API would all follow the same rules. This prevents different parts of the system from showing conflicting information. It also makes the rules easier to test.
 
-- **Only allow a newer operator report to release a parking session:** An operator's Available report should only close an active session if its observation time is after the session started. An older report does not prove that the car has left the space, so accepting it could incorrectly release someone else's reservation.
+- **Only allow a newer operator report to release a parking session:** An older report might not reflect the car's current situation. For example, a spot could have been reported as Available before someone parked there. I only want a newer observation to end the session.
 
 - **Calculate zone availability from individual spot reports:** I kept the rule that a zone can only be marked FULL when every spot has fresh information and none is available. If some spots have never been reported or have outdated information, the system should show UNKNOWN or STALE instead of assuming the parking lot is full. This also addresses the instructor's feedback about unreliable parking counts.
 
@@ -687,7 +753,9 @@ Member contributions and supporting evidence:
 
 - **Use Docker PostgreSQL on port 5434:** The development computer already had PostgreSQL 12 using port 5432. I used PostgreSQL 16 in Docker on port 5434 so the project would run against a consistent database setup without interfering with the existing local database.
 
-- **Change the demo parking fee (B11):** I decided that the first five minutes should be free, followed by ฿20 for each started hour. When I gave my examples, Claude Code pointed out that two of them contradicted each other. I then chose the intended rule: ฿20 for every started hour, counted from the start of the session.
+- **Do not trust a test until it has been shown to fail:** I learned that a test can look correct but still not actually test anything. Some SQL tests performed an action and checked the result in the same SQL statement. Because the statement used one database snapshot, it could not detect the change properly. I split the checks into separate statements and used mutation testing to confirm that they could now catch bugs (B7).
+
+- **Change the demo parking fee (B11):** The original fee rule charged at least ฿20, even if someone parked for less than an hour. I wanted the first 5 minutes to be free, then charge ฿20 for every started hour. I also clarified the rule because some of my earlier examples contradicted each other.
 
 - **Keep rejected reports in the All report log (B12):** I wanted the All filter to show both accepted and rejected operator reports, since both are important for checking report history. Simulated sensor reports should not push manually submitted operator reports out of the log.
 
@@ -703,12 +771,13 @@ Member contributions and supporting evidence:
 - Backend routes and services: `backend/src/routes/sessions/` and `backend/src/routes/operatorReports/spotReports.*`.
 - Backend tests: `backend/tests/{spotReports,sessions,sessions.integration}.test.ts`.
 - Authentication changes: `routes/auth/auth.controller.ts` and `middleware/authenticate.ts`.
-- Frontend integration: `frontend/src/services/apiAdapter.ts`, `stores/session.ts` and `views/Screens.vue`.
+- Frontend integration: `frontend/src/services/{apiAdapter,freshness,sessions,auth}.ts`, `stores/{session,parking}.ts`, `mock/api.ts` and `views/Screens.vue`.
+- Documentation: `database/README.md`, `AGENTS.md`, `PLAN.md`, `frontend/CONTRACT.md`, `backend/README.md` and the README setup instructions (four-terminal run guide, `5531721`, PR #14).
 - Database configuration: `docker-compose.yml` and `backend/.env.example`.
 
 **Main commits:** `46617cb`, `09bd8d7`, `eeb8585`, `097a88f`, `43766e1`, `c12acb9`, `bdda682`, `fc8ec43`, `826b7bc`, `cb079c5`, `7841201`.
 
-**Merged pull requests:** #2 (`a1e6291`), #3 (`7855114`), #4 (`46bd642`), #5 (`903f5a7`) and #6 (`a035b22`).
+**Merged pull requests:** #2 (`a1e6291`), #3 (`7855114`), #4 (`46bd642`), #5 (`903f5a7`), #6 (`a035b22`), #13 (`1b10039`) and #14 (`e024c75`). These were my own branches; teammates' pull requests (#1, #10–#12) were merged by Pinyada.
 
 **Shared work clarification:** Aleksei developed the original authentication, zone and report API, while Pinyada developed the initial frontend screens. My contributions to those shared areas were the spot-report, parking-session and authentication-token changes described above. The expanded workflow was a team decision, with my database, backend and frontend integration work described in this section.
 
@@ -849,18 +918,29 @@ Member contributions and supporting evidence:
   functional testing rather than external user feedback. No separate product change was made from
   this walkthrough alone.
 
-**Proxy user session (Pinyada's brother and Milin's brother).**
+**Proxy user sessions (4 Dec).** Both proxies are family members of the team, not MUIC drivers or
+security staff, so this is proxy feedback, not a study with real intended users. Neither was given
+the planned fresh/stale/unknown comparison task, so this gives limited evidence about whether
+drivers read the Stale/Unknown labels correctly.
 
-- User role: two proxy users, a brother of Pinyada and a brother of Milin. They are family members
-  of the team, not MUIC drivers or security staff, so this is proxy feedback, not a study with real
-  intended users.
-- Task attempted: ran through the website and tried it freely, using it as drivers and operators
-  would.
-- Observation: both liked the website and found no issues while using it.
-- Response: no change was made, because no problem was reported. Date: Dec 4 . The individual
-  steps and comments were not written down, and the proxies were not given the planned
-  fresh/stale/unknown comparison task, so this gives limited evidence about whether drivers read
-  the Stale/Unknown labels correctly.
+*Proxy 1 — Milin's brother (session run by Milin)*
+
+- User role: proxy for a driver (not an MUIC student).
+- Task attempted: parked in the Physics car park, then stopped after about 2 minutes and confirmed
+  the payment.
+- Observation (in his words): "It looks like a normal parking simulator. Has all that we really need.
+  Also I like that the first 5 minutes is free since I tried to pay for the first 2 minutes and it
+  says payment complete 0 baht, that's neat."
+- Response: no change was needed. He completed the task without problems, and what he noticed is
+  the intended fee rule (first 5 minutes free, B11) working as designed.
+
+*Proxy 2 — Pinyada's brother (session run by Pinyada)*
+
+- User role: proxy user.
+- Task attempted: ran through the website and tried it freely, as a driver and an operator would.
+- Observation: liked the website and found no issues. The individual steps and comments were not
+  written down.
+- Response: no change was made, because no problem was reported.
 
 ## Checkpoint update
 
@@ -892,10 +972,10 @@ Member contributions and supporting evidence:
 - What we did afterwards:
   - Built the frontend (Pinyada, `5c3db65`, 28 Nov) and the backend API (Aleksei, `5b73306`).
   - The capacity problem: the operator no longer types a count. Each report is about one existing
-    spot, and zone totals are calculated from the spot reports (Phase B, `09bd8d7`, 3 Dec), so a zone
+    spot, and zone totals are calculated from the spot reports (Phase B, Milin, `09bd8d7`, 3 Dec), so a zone
     cannot show more free spaces than it has spots. The database still rejects zone-count reports
     above capacity (`test_data_rules.sql`).
-  - Connected the website to the real API and database (3 Dec) and expanded the scope to per-spot
+  - Connected the website to the real API and database (Milin, 3 Dec) and expanded the scope to per-spot
     reports and parking sessions; see Review decisions, B1–B14 and B22.
 
 ## Final status
@@ -921,8 +1001,9 @@ Member contributions and supporting evidence:
   independent user study.
 - What the internal walkthrough revealed: the operator can report a parked spot as Available, which
   closes the session and returns the driver's app to the zone list. The 8 Dec site run also revealed
-  that periodic polling visually cleared the zone list; B18 records the fix. The two proxy users
-  (Pinyada's and Milin's brothers) liked the website and reported no issues.
+  that periodic polling visually cleared the zone list; B18 records the fix. Milin's manual
+  walkthrough on 8 Dec passed every step. Both proxy users completed their tasks and reported no
+  problems; Milin's brother noticed and liked the free first 5 minutes (B11).
 - What we would improve next: test with real MUIC drivers and operators, including the
   fresh/stale/unknown comparison task; consider push
   updates instead of 10-second polling and add login rate limiting.
