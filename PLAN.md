@@ -77,5 +77,5 @@ left) → the spot is released and the driver is back on the home screen.
 | 4 Dec spot map | Decided by Milin after manual testing: on the spot map the driver's own held spot reads "Reserved" and a spot held by another driver reads "Occupied" (before: "Yours" / "Reserved"). With an open session, the home button opens the spot map at the driver's reserved spot instead of My Parking; there no other spot can be chosen (one session per driver) and a button leads to My Parking to stop and pay (EVIDENCE B13). |
 | 4 Dec tab identity | Milin's B13 test showed a newly opened tab still followed the shared cookie (whoever logged in last). `GET /auth/me` now also returns the token, which the tab keeps, so every tab stays the account it opened with (EVIDENCE B14). |
 
-Remaining work: recorded user/proxy feedback session; Aleksei and Pinyada contribution entries;
-checkpoint update; final status before 6 Dec.
+Remaining work: checkpoint update (26 Nov) in EVIDENCE.md. A proxy user session (two family members) is recorded.
+All three member entries and the final status (8 Dec) are written.
