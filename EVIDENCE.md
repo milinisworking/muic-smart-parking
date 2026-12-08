@@ -402,7 +402,7 @@ duplicate report flows`). This is a permission-feedback UX check; it does not re
   last-known count; `frontend/src/views/Screens.test.ts` checks the zone list/detail display and gray
   stale count; `backend/tests/zones.test.ts` checks the API DTO. The parked-count SQL was also run
   against the configured database.
-- Actual result (8 Dec): frontend test suite **62/62 pass**; backend suite, including integration
+- Actual result (8 Dec): frontend test suite **48/48 pass** (rerun 8 Dec, see Final check summary); backend suite, including integration
   tests, **45/45 pass**; frontend type-check/build and backend type-check/build **pass**. The direct
   database query returned ADT 89/150 and Physics 90/90 at the time checked. This is a last-known
   simulated count, not a claim about real parking occupancy.
@@ -417,7 +417,7 @@ duplicate report flows`). This is a permission-feedback UX check; it does not re
   warning instead of replacing the screen with an error state.
 - Test: `frontend/src/stores/parking.test.ts` verifies cached zones remain visible while a refresh is
   pending or fails; `frontend/src/views/Screens.test.ts` continues to cover the zone screen.
-- Actual result (8 Dec): full frontend suite **62/62 pass**, including the polling regression tests;
+- Actual result (8 Dec): full frontend suite **48/48 pass** (rerun 8 Dec, see Final check summary), including the polling regression tests;
   frontend type-check and production build **pass**. The running site and API health endpoints
   returned HTTP 200 and `{"status":"ok"}` after the changes. No separate post-fix user study was
   conducted.
@@ -467,9 +467,11 @@ duplicate report flows`). This is a permission-feedback UX check; it does not re
 - Proposal and decision: Pinyada proposed replacing the count-based operator workflow with reports
   for individual spots, so each availability update identifies a specific existing space. The other
   group members had no objection; the team agreed to the expanded spot/session scope on 3 Dec.
-- Implementation: the team implemented the expanded workflow across the database, backend and
-  frontend. Zone totals are derived from individual spot reports, and operators report a spot by its
-  building-specific ID. This was shared implementation, not Pinyada's work alone; see B1–B7 and B19.
+- Implementation (from the git history): Milin implemented the spot reports, sessions and their
+  rules with Claude Code — database `09bd8d7`, backend `eeb8585`, frontend connection to the API
+  `097a88f` (3 Dec; see B1–B7). Pinyada wrote the proposal (`backend/GUIDE_SCOPE.md`, `0f98c0e`) and
+  the building-specific spot IDs and map layout (`frontend/src/services/spotLayout.ts`, B19). Zone
+  totals are derived from individual spot reports, and operators report a spot by its ID.
 - Evidence: `database/04_spots_sessions.sql`, `backend/src/routes/operatorReports/spotReports.*`,
   `frontend/src/services/spotLayout.ts`, and commits `09bd8d7`, `eeb8585` and `097a88f`.
 
@@ -489,6 +491,30 @@ duplicate report flows`). This is a permission-feedback UX check; it does not re
   6. Napat confirms the payment → session complete with a ฿0 fee.
   7. A-07 on the map afterwards → shows Available.
 - Actual result: **pass**; every step showed the expected result.
+
+### Final check summary (8 Dec)
+
+Every check in the README "Test" section was run on 8 Dec on the code at commit `d5d4122` (`main`).
+The SQL tests ran in a fresh throwaway database loaded from `database/01–05_*.sql` (removed
+afterwards), so old development data could not affect them; the integration test rebuilds its own
+`parking_test` database from the same files.
+
+| Check | Command | Result |
+|---|---|---|
+| Zone-count rules | `database/tests/test_data_rules.sql` | 31 checks, ALL TESTS PASSED |
+| Spot/session rules | `database/tests/test_spots_sessions.sql` | 59 checks, ALL TESTS PASSED |
+| Spot/session edge cases | `database/tests/test_spots_edge_cases.sql` | 64 checks, ALL TESTS PASSED |
+| Demo fee | `database/tests/test_demo_fee.sql` | 26 checks, ALL TESTS PASSED |
+| Backend type-check | `cd backend && npm run lint` | pass |
+| Backend unit + integration | `npm test` with `TEST_DATABASE_URL` set to `parking_test` | 45 passed (39 unit + 6 integration) |
+| Backend build | `npm run build` | pass |
+| Frontend type-check | `cd frontend && npm run type-check` | pass |
+| Frontend tests | `npm test` | 48 passed (12 files) |
+| Frontend lint | `npm run lint` | 0 errors, 497 warnings (formatting style) |
+| Frontend build | `npm run build` | pass |
+
+Correction: B17, B18 and the 8 Dec follow-up checks had recorded the frontend suite as 62 tests. The
+committed code has 48 frontend tests, and all 48 pass; the records below now say 48.
 
 ### Check summary (3 Dec, after Phase B)
 
@@ -517,7 +543,7 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 | Operator permission/repeated-status UX (B15–B16)      | Covered by frontend screen tests and backend permission endpoint tests in commit `4a4cb2c` |
 | Parked-count display and stale last-known count (B17) | Frontend tests pass; backend zone DTO tests pass; database query returns the new count     |
 | Background zone refresh (B18)                         | Cached zones stay visible while refresh is pending or fails; regression tests pass         |
-| Frontend full suite, type-check, build                | 62 tests pass; type-check and build pass                                                   |
+| Frontend full suite, type-check, build                | 48 tests pass; type-check and build pass                                                   |
 | Backend full suite, type-check, build                 | 45 tests pass, including 6 integration tests; type-check and build pass                    |
 | Live process health after refresh fix                 | Frontend HTTP 200; backend health endpoint `{"status":"ok"}`                               |
 
@@ -728,6 +754,7 @@ Member contributions and supporting evidence:
   - **Live API testing:** Ran a 35-step end-to-end test covering operator reports, driver reservations, parking sessions, payment confirmation, permissions and error responses. All 35 checks passed.
   - **Frontend and backend contract testing:** Checked real API responses against the frontend's validation rules to make sure the frontend could correctly understand the backend responses. All 15 checks passed.
   - **Database audit:** Checked the database after testing to confirm that drivers and spots did not have multiple active sessions, rejected reports did not release sessions, and zone totals matched the parking spot information.
+  - **Final check run (8 Dec):** before submission I had every test command in the README rerun on the final code with Claude Code: all SQL, backend and frontend checks pass. This also found that the frontend test count recorded earlier (62) did not match the committed code (48, all passing), and I had it corrected. See "Final check summary (8 Dec)".
 
 #### What I inspected during development
 
@@ -944,7 +971,9 @@ drivers read the Stale/Unknown labels correctly.
 
 ## Checkpoint update
 
-**Checkpoint review: 26 Nov, in class (live conversation; no submission).**
+**Checkpoint review: 27 Nov, in class (live conversation; no submission).**
+
+**What happened on 27 Nov**
 
 - What we showed:
   - Slides (`MUIC_Smart_Parking_T04_v2.pptx`): problem and users, simulation scope (two zones, no
@@ -954,29 +983,33 @@ drivers read the Stale/Unknown labels correctly.
   - Working part: the database with simulated data (2 zones, 240 spaces, 36 users) and its rule
     tests (Milin, commit `46617cb`); the Figma design and mock website prototype (Pinyada); an early
     version of the website.
-  - Check shown: `database/tests/test_data_rules.sql`, which rejects counts below 0 or above capacity
-    and marks a 10:01-old report Stale while 10:00 is still fresh. It is not confirmed whether this
-    specific check was demonstrated at the checkpoint.
-  - Review decision: the capacity issue needed to be fixed. While working on it, Pinyada proposed
-    replacing zone-count operator reports with reports for individual spots, because a number such as
-    5 did not identify which spaces were available. The other group members had no objection, and the
-    team adopted the expanded spot/session scope on 3 Dec.
+  - Check shown: not recorded. The check available at that point was
+    `database/tests/test_data_rules.sql` (rejects counts below 0 or above capacity; a 10:01-old report
+    is Stale while 10:00 is still fresh), but it is not recorded whether it was demonstrated.
+  - Review decision shown: not recorded.
 - Each member's contribution at that point:
   - Milin: repository setup and database (done). Next: connect the database to the app.
   - Aleksei: backend API plan (drafted); next: build the API (not yet confirmed by Aleksei).
-  - Pinyada: presented the Figma design showing how the application should look and a mock prototype of the website. Next: build the frontend.
+  - Pinyada: presented the Figma design showing how the application should look and a mock prototype
+    of the website. Next: build the frontend.
 - Lecturer feedback:
   - The website was not finished and did not enforce capacity: the zones have 240 spaces in total,
     but the website accepted 250 available spaces when the lecturer tried it.
-  - Other feedback: None
-- What we did afterwards:
-  - Built the frontend (Pinyada, `5c3db65`, 28 Nov) and the backend API (Aleksei, `5b73306`).
-  - The capacity problem: the operator no longer types a count. Each report is about one existing
-    spot, and zone totals are calculated from the spot reports (Phase B, Milin, `09bd8d7`, 3 Dec), so a zone
-    cannot show more free spaces than it has spots. The database still rejects zone-count reports
-    above capacity (`test_data_rules.sql`).
-  - Connected the website to the real API and database (Milin, 3 Dec) and expanded the scope to per-spot
-    reports and parking sessions; see Review decisions, B1–B14 and B22.
+  - Other feedback: none.
+
+**What we changed afterwards**
+
+- Built the frontend (Pinyada, `5c3db65`, 28 Nov) and the backend API (Aleksei, `5b73306`, 2 Dec).
+- Decision on the capacity feedback (3 Dec): Pinyada proposed replacing zone-count operator reports
+  with reports for individual spots, because a number such as 5 did not identify which spaces were
+  available. The other members had no objection, and the team adopted the expanded spot/session
+  scope on 3 Dec (B22).
+- The capacity problem: the operator no longer types a count. Each report is about one existing
+  spot, and zone totals are calculated from the spot reports (Milin, `09bd8d7`, 3 Dec), so a zone
+  cannot show more free spaces than it has spots. The database still rejects zone-count reports
+  above capacity (`test_data_rules.sql`).
+- Connected the website to the real API and database (Milin, 3 Dec) and expanded the scope to
+  per-spot reports and parking sessions; see Review decisions, B1–B14 and B22.
 
 ## Final status
 
@@ -992,9 +1025,18 @@ drivers read the Stale/Unknown labels correctly.
   parked cars out of capacity, including a gray last-known count for stale data (B17); background
   polling no longer hides already-loaded zone cards (B18); and the frontend work also covers
   building-specific spot layout, operator notes, mock-role handling, and the spot-specific workflow
-  proposal (B19–B22). Pinyada's 8 Dec
-  frontend and backend suites, type-checks and builds passed (see follow-up checks).
-- The 26 Nov checkpoint was an in-class live conversation with no submission; its content and
+  proposal (B19–B22).
+- All checks were rerun on 8 Dec on the final code and pass (see Final check summary).
+- What remains unfinished:
+  - updates reach drivers by polling every 10 s, not instantly;
+  - payment is self-declared by the driver and never verified;
+  - in API mode the operator note is kept only in that browser, not stored by the backend (B20);
+  - no login rate limiting;
+  - no testing with real MUIC drivers or operators.
+- Verification vs validation: the automated tests, mutation tests and database audit verify that
+  the software follows its rules; only the proxy sessions say anything about whether the workflow is
+  useful to a driver, and no real MUIC drivers were tested, so usefulness is only weakly validated.
+- The 27 Nov checkpoint was an in-class live conversation with no submission; its content and
   follow-up are recorded above. A proxy session with two family members of the team is recorded
   under User feedback; no real MUIC drivers were tested.
   The internal driver/operator workflow walkthrough is recorded above, but is not presented as an
