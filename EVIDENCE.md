@@ -416,6 +416,20 @@ duplicate report flows`). This is a permission-feedback UX check; it does not re
 - Actual result: these tests were included in the 3 Dec frontend suite, recorded as **27 tests
   passed**.
 
+### B22. Replace ambiguous zone-count operator reports with spot-specific reports (Pinyada proposal; team decision, 3 Dec)
+
+- Problem: at the checkpoint, the website accepted 250 available spaces even though the two zones
+  had 240 spaces in total. Also, a zone-level number such as 5 did not tell drivers which individual
+  spaces were available.
+- Proposal and decision: Pinyada proposed replacing the count-based operator workflow with reports
+  for individual spots, so each availability update identifies a specific existing space. The other
+  group members had no objection; the team agreed to the expanded spot/session scope on 3 Dec.
+- Implementation: the team implemented the expanded workflow across the database, backend and
+  frontend. Zone totals are derived from individual spot reports, and operators report a spot by its
+  building-specific ID. This was shared implementation, not Pinyada's work alone; see B1–B7 and B19.
+- Evidence: `database/04_spots_sessions.sql`, `backend/src/routes/operatorReports/spotReports.*`,
+  `frontend/src/services/spotLayout.ts`, and commits `09bd8d7`, `eeb8585` and `097a88f`.
+
 ### Check summary (3 Dec, after Phase B)
 
 | Check                                       | Command                                               | Result                                                                     |
@@ -740,6 +754,7 @@ Member contributions and supporting evidence:
 | 8   | 4 Dec  | Report context                                   | A status report had no optional operator context visible in its history.                                                                                             | Added a note field and mock-history test. In API mode the note is browser-local, not persisted by the backend; see B20 and `2653e53`.                                                                                                                                                                                                                                                                    |
 | 9   | 8 Dec  | Zone-count meaning                               | The zone summary showed available spaces/capacity, but the requested display was parked cars/capacity; stale counts should remain visible as last-known data.        | Changed the API and frontend count to parked/capacity and display stale counts in gray; see B17.                                                                                                                                                                                                                                                                                                         |
 | 10  | 8 Dec  | Refresh behavior observed while running the site | The zone cards disappeared during the existing 10-second polling refresh, making the page look like it was repeatedly reloading.                                     | Kept cached cards visible during background refresh and added a regression test; see B18.                                                                                                                                                                                                                                                                                                                |
+| 11  | 3 Dec  | Operator workflow proposal                     | Zone-count reports showed only a number, not which individual spaces were available; the checkpoint also exposed a capacity mismatch.                              | Proposed replacing count-based reports with reports for individual spots. The team had no objection and agreed to the expanded scope on 3 Dec; implementation was shared across the team. See B22.                                                                                                                                                                                                       |
 
 - My technical contribution:
   - **Planning and design:** wrote the initial `backend/GUIDE_SCOPE.md` and
@@ -849,7 +864,7 @@ Member contributions and supporting evidence:
 
 ## Checkpoint update
 
-**Checkpoint review: 27 Nov, in class (live conversation; no submission).**
+**Checkpoint review: 26 Nov, in class (live conversation; no submission).**
 
 - What we showed:
   - Slides (`MUIC_Smart_Parking_T04_v2.pptx`): problem and users, simulation scope (two zones, no
@@ -857,16 +872,19 @@ Member contributions and supporting evidence:
     timestamps, 10-minute freshness, Stale/Unknown never shown as Full), the proposed backend API
     contract, and the phased plan.
   - Working part: the database with simulated data (2 zones, 240 spaces, 36 users) and its rule
-    tests (Milin, commit `46617cb`); the Figma design and clickable prototype (Pinyada); an early
+    tests (Milin, commit `46617cb`); the Figma design and mock website prototype (Pinyada); an early
     version of the website.
   - Check shown: `database/tests/test_data_rules.sql`, which rejects counts below 0 or above capacity
-    and marks a 10:01-old report Stale while 10:00 is still fresh. **[confirm that this was the check
-    shown]**
-  - Review decision shown: **[confirm, or write "not recorded"]**
+    and marks a 10:01-old report Stale while 10:00 is still fresh. It is not confirmed whether this
+    specific check was demonstrated at the checkpoint.
+  - Review decision: the capacity issue needed to be fixed. While working on it, Pinyada proposed
+    replacing zone-count operator reports with reports for individual spots, because a number such as
+    5 did not identify which spaces were available. The other group members had no objection, and the
+    team adopted the expanded spot/session scope on 3 Dec.
 - Each member's contribution at that point:
   - Milin: repository setup and database (done). Next: connect the database to the app.
-  - Aleksei: backend API plan (drafted). Next: build the API. **[Aleksei to confirm]**
-  - Pinyada: Figma design and clickable prototype. Next: build the frontend. **[Pinyada to confirm]**
+  - Aleksei: backend API plan (drafted); next: build the API (not yet confirmed by Aleksei).
+  - Pinyada: presented the Figma design showing how the application should look and a mock prototype of the website. Next: build the frontend.
 - Lecturer feedback:
   - The website was not finished and did not enforce capacity: the zones have 240 spaces in total,
     but the website accepted 250 available spaces when the lecturer tried it.
@@ -878,7 +896,7 @@ Member contributions and supporting evidence:
     cannot show more free spaces than it has spots. The database still rejects zone-count reports
     above capacity (`test_data_rules.sql`).
   - Connected the website to the real API and database (3 Dec) and expanded the scope to per-spot
-    reports and parking sessions; see Review decisions and B1–B14.
+    reports and parking sessions; see Review decisions, B1–B14 and B22.
 
 ## Final status
 
@@ -893,10 +911,12 @@ Member contributions and supporting evidence:
   operator form provides permission and repeated-report feedback (B15–B16); the zone summary shows
   parked cars out of capacity, including a gray last-known count for stale data (B17); background
   polling no longer hides already-loaded zone cards (B18); and the frontend work also covers
-  building-specific spot layout, operator notes, and mock-role handling (B19–B21). Pinyada's 8 Dec
+  building-specific spot layout, operator notes, mock-role handling, and the spot-specific workflow
+  proposal (B19–B22). Pinyada's 8 Dec
   frontend and backend suites, type-checks and builds passed (see follow-up checks).
-- Not yet done: the checkpoint update from 26 Nov. A proxy session with two family members of the
-  team is recorded under User feedback; no real MUIC drivers were tested.
+- The 26 Nov checkpoint was an in-class live conversation with no submission; its content and
+  follow-up are recorded above. A proxy session with two family members of the team is recorded
+  under User feedback; no real MUIC drivers were tested.
   The internal driver/operator workflow walkthrough is recorded above, but is not presented as an
   independent user study.
 - What the internal walkthrough revealed: the operator can report a parked spot as Available, which
