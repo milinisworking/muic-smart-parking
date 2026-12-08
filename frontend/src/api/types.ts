@@ -22,6 +22,7 @@ export interface ApiZone {
   name: string
   capacity: number
   available: number
+  parked?: number
   observedAt: string | null
   source: ZoneSource
   status: ZoneStatus
@@ -38,6 +39,7 @@ export interface ZonePayload {
   name: string
   capacity: number
   available: number
+  parked?: number
   observedAt: string | null
   source: ZoneSource
   /** Database status: AVAILABLE, LIMITED, FULL, STALE or UNKNOWN. */
@@ -205,6 +207,7 @@ export function isApiZone(value: unknown): value is ApiZone {
     && Number.isFinite(value.capacity)
     && typeof value.available === 'number'
     && Number.isFinite(value.available)
+    && (value.parked === undefined || (typeof value.parked === 'number' && Number.isFinite(value.parked)))
     && (value.observedAt === null || typeof value.observedAt === 'string')
     && typeof value.source === 'string'
     && (value.status === 'Available' || value.status === 'Full' || value.status === 'Stale' || value.status === 'Unknown')
@@ -219,6 +222,8 @@ export function isZonePayload(value: unknown): value is ZonePayload {
     && Number.isFinite(value.capacity) && value.capacity >= 0
     && typeof value.available === 'number'
     && Number.isFinite(value.available) && value.available >= 0
+    && (value.parked === undefined
+      || (typeof value.parked === 'number' && Number.isFinite(value.parked) && value.parked >= 0))
     && (value.observedAt === null || isDateString(value.observedAt))
     && typeof value.source === 'string'
 }

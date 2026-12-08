@@ -7,6 +7,7 @@ export interface ZoneRow {
   zone_name: string
   capacity: number
   available_count: number
+  parked_count: number
   occupied_count: number
   in_session_count: number
   stale_count: number
@@ -26,9 +27,22 @@ export interface SpotRow {
 
 export async function listZoneAvailability(): Promise<ZoneRow[]> {
   return query<ZoneRow>(
-    `SELECT zone_id, zone_code, zone_name, capacity, available_count, occupied_count, in_session_count,
-            stale_count, unknown_count, latest_observed_at, availability_status
-       FROM zone_spot_availability(now())`,
+    `WITH availability AS (
+       SELECT * FROM zone_spot_availability(now())
+     ),
+     parked AS (
+       SELECT zone_id,
+              count(*) FILTER (
+                WHERE spot_status = 'IN_SESSION' OR reported_state = 'OCCUPIED'
+              )::int AS parked_count
+         FROM spot_inventory(now())
+        GROUP BY zone_id
+     )
+     SELECT a.zone_id, a.zone_code, a.zone_name, a.capacity, a.available_count,
+            COALESCE(p.parked_count, 0) AS parked_count, a.occupied_count, a.in_session_count,
+            a.stale_count, a.unknown_count, a.latest_observed_at, a.availability_status
+       FROM availability a
+       LEFT JOIN parked p ON p.zone_id = a.zone_id`,
   )
 }
 

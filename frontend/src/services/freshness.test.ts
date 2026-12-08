@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiZone } from '../api/types'
-import { applyFreshness, displayAvailable, getFreshness, zoneStatusFromServer } from './freshness'
+import { applyFreshness, displayAvailable, displayParked, getFreshness, zoneStatusFromServer } from './freshness'
 
 describe('getFreshness', () => {
   it('uses server time so client clock skew does not affect the status', () => {
@@ -50,5 +50,28 @@ describe('server-provided status', () => {
     expect(displayAvailable({ status: 'Unknown', available: 0 })).toBe('–')
     expect(displayAvailable({ status: 'Full', available: 0 })).toBe('0')
     expect(displayAvailable({ status: 'Available', available: 7 })).toBe('7')
+  })
+})
+
+describe('displayParked', () => {
+  it('shows the number of parked cars rather than the number of available spaces', () => {
+    expect(displayParked({
+      capacity: 90, available: 0, parked: 90,
+    })).toBe('90')
+    expect(displayParked({
+      capacity: 90, available: 90, parked: 0,
+    })).toBe('0')
+    expect(displayParked({
+      capacity: 90, available: 40, parked: 50,
+    })).toBe('50')
+  })
+
+  it('shows last-known parked counts even when zone data is stale or incomplete', () => {
+    expect(displayParked({
+      capacity: 90, available: 0, parked: 50,
+    })).toBe('50')
+    expect(displayParked({
+      capacity: 90, available: 0, parked: 0,
+    })).toBe('0')
   })
 })

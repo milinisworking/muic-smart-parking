@@ -79,9 +79,13 @@ credentials, creates the session, and returns the canonical user and role.
 
 ### 2. Review zones
 
-On `/zones`, load and show each parking zone's name, available/capacity count,
+On `/zones`, load and show each parking zone's name, last-known parked-spots/capacity count,
 status, and observation age. Selecting a zone marks it as the active choice;
 **View details** opens `/zones/:id`. The profile icon opens `/profile`.
+The parked count includes spots whose latest known report is Occupied, even if
+that report is stale, and spots currently held by a session. Spots with no
+report are not counted. Display the count in muted gray for Stale/Unknown zones
+and label it as last-known data; it does not change whether a spot can be selected.
 
 Status is not conveyed by color alone:
 

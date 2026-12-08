@@ -150,6 +150,54 @@ async function setupOperatorReport(currentStatus: ApiSpot['status']) {
 }
 
 describe('parking map navigation', () => {
+  it('shows parked cars out of capacity on the zone list and detail screen', async () => {
+    const emptyParking = {
+      ...zones[0]!,
+      available: 150,
+      parked: 0,
+      status: 'Available' as const,
+      staleSpots: 0,
+      unknownSpots: 0,
+    }
+    const fullParking = {
+      ...zones[1]!,
+      available: 0,
+      parked: 90,
+      status: 'Full' as const,
+      staleSpots: 0,
+      unknownSpots: 0,
+    }
+    const { screen, router, parking } = await setupScreen('/zones', null, [])
+    parking.zones = [emptyParking, fullParking]
+    parking.zonesLoaded = true
+    await nextTick()
+
+    expect(screen.textContent).toContain('0 / 150')
+    expect(screen.textContent).toContain('90 / 90')
+
+    await router.push('/zones/2')
+    await nextTick()
+    expect(screen.textContent).toContain('90/90')
+  })
+
+  it('keeps last-known parked count visible for stale zone data', async () => {
+    const { screen, parking } = await setupScreen('/zones', null, [])
+    parking.zones = [{
+      ...zones[1]!,
+      available: 0,
+      parked: 50,
+      status: 'Stale',
+      staleSpots: 90,
+      unknownSpots: 0,
+    }]
+    parking.zonesLoaded = true
+    await nextTick()
+
+    expect(screen.textContent).toContain('50 / 90')
+    expect(screen.textContent).toContain('Last known cars parked / total spaces')
+    expect(screen.querySelector('.zone-card-count-stale')).not.toBeNull()
+  })
+
   it('keeps spot selection disabled until the session check finishes', async () => {
     let finishSessionCheck!: () => void
     const pendingSessionCheck = new Promise<void>((resolve) => {

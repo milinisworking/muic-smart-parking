@@ -296,6 +296,7 @@ function buildMockSpots(zone: MockZone, userEmail: string | null, now: number): 
 function mockZoneFromSpots(zone: MockZone, spots: ApiSpot[], now: number): ZoneListResult['zones'][number] {
   const count = (status: ApiSpot['status']) => spots.filter((spot) => spot.status === status).length
   const available = count('available')
+  const parked = count('occupied') + count('in_session')
   const stale = count('stale')
   const unknown = count('unknown')
   const status = available > 0 ? 'Available' : stale + unknown === 0 ? 'Full' : stale > 0 ? 'Stale' : 'Unknown'
@@ -305,6 +306,7 @@ function mockZoneFromSpots(zone: MockZone, spots: ApiSpot[], now: number): ZoneL
     name: zone.name,
     capacity: zone.capacity,
     available,
+    parked,
     observedAt: latest ? new Date(latest).toISOString() : null,
     source: 'simulated',
     status,

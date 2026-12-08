@@ -63,7 +63,8 @@ export const useParkingStore = defineStore('parking', () => {
   }
 
   async function loadZones(): Promise<boolean> {
-    zonesLoading.value = true
+    const showInitialLoading = !zonesLoaded.value && zones.value.length === 0
+    if (showInitialLoading) zonesLoading.value = true
     zonesError.value = ''
     try {
       const result = await getZones()
@@ -77,7 +78,7 @@ export const useParkingStore = defineStore('parking', () => {
       zonesError.value = messageFor(error)
       return false
     } finally {
-      zonesLoading.value = false
+      if (showInitialLoading) zonesLoading.value = false
     }
   }
 

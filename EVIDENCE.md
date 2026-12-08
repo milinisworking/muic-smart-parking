@@ -316,6 +316,103 @@ PostgreSQL 16 in Docker (`muic-parking-db`, host port 5434) loaded from `databas
   separate and "the reserve and occupied works perfectly" — **pass**. The individual steps were not
   written down.
 
+### B15. Operator sees zone-permission guidance in the report form (Pinyada, 4 Dec)
+
+- Observation: an operator could select a building outside their assignment and only discover the
+  permission problem after submitting, even though the backend correctly rejected the report.
+- Change: added `GET /operator/spot-reports/permissions` to provide active reportable zone IDs to the
+  frontend (assigned zones for operators; all active zones for admins). The form warns when the
+  selected building is not assigned and shows the server's rejection if the operator submits anyway.
+  The existing backend authorization remains authoritative.
+- Test: `frontend/src/views/Screens.test.ts` checks the warning, disabled submit when there are no
+  assignments, and the rejected result when an unassigned building is submitted;
+  `backend/tests/spotReports.test.ts` checks operator and admin permission responses.
+- Actual result: tests are included in commit `4a4cb2c` (`frontend: add operator permission and
+  duplicate report flows`). This is a permission-feedback UX check; it does not repeat B1's
+  database/API authorization-rule checks.
+
+### B16. Confirm repeated reports of the same spot status (Pinyada, 4 Dec)
+
+- Observation: the operator could submit the same status already shown for a spot without any
+  indication that it was a repeated report.
+- Decision: keep repeated reports allowed, since an operator may intentionally re-confirm a status,
+  but ask for confirmation first and identify the spot and current status.
+- Test: `frontend/src/views/Screens.test.ts` checks that cancelling prevents submission, confirming
+  allows it, and changing to a different status does not show the confirmation.
+- Actual result: frontend tests were added in commit `4a4cb2c`; the confirmation is a UX safeguard,
+  not a new backend rule.
+
+### B17. Show parked cars, not free spaces, in the zone summary (Pinyada, 8 Dec)
+
+- Observation: the zone summary used `available/capacity` (so a full Physics lot appeared as
+  `0/90`), while the intended display is cars parked / total spaces (`90/90` when full and `0/90`
+  when empty).
+- Change: the zones API now includes `parked`, counting spots whose latest known report is
+  `OCCUPIED` (including stale occupied reports) plus spots held by active sessions. Unreported spots
+  are not guessed to be occupied. The frontend shows the count in muted gray when the zone is
+  Stale/Unknown and labels it as last-known data; availability and reservation logic still use the
+  existing server status and `available` values. Mock mode and the API/workflow docs were aligned.
+- Tests: `frontend/src/services/freshness.test.ts` covers 0/90, 50/90 and 90/90, including a stale
+  last-known count; `frontend/src/views/Screens.test.ts` checks the zone list/detail display and gray
+  stale count; `backend/tests/zones.test.ts` checks the API DTO. The parked-count SQL was also run
+  against the configured database.
+- Actual result (8 Dec): frontend test suite **62/62 pass**; backend suite, including integration
+  tests, **45/45 pass**; frontend type-check/build and backend type-check/build **pass**. The direct
+  database query returned ADT 89/150 and Physics 90/90 at the time checked. This is a last-known
+  simulated count, not a claim about real parking occupancy.
+
+### B18. Keep the zone screen visible during 10-second polling (Pinyada, 8 Dec)
+
+- Observation: while trying the site, the zones view appeared to clear/reload on the 10-second
+  refresh. The existing poll is intentional, but the loading state hid already-loaded cards on
+  every poll.
+- Change: only show the initial loading state when there is no cached zone data. Keep loaded cards
+  visible during background refreshes; if refresh fails, retain the last data and show a small
+  warning instead of replacing the screen with an error state.
+- Test: `frontend/src/stores/parking.test.ts` verifies cached zones remain visible while a refresh is
+  pending or fails; `frontend/src/views/Screens.test.ts` continues to cover the zone screen.
+- Actual result (8 Dec): full frontend suite **62/62 pass**, including the polling regression tests;
+  frontend type-check and production build **pass**. The running site and API health endpoints
+  returned HTTP 200 and `{"status":"ok"}` after the changes. No separate post-fix user study was
+  conducted.
+
+### B19. Match the spot map layout and labels to the seeded buildings (Pinyada, 3 Dec)
+
+- Requirement: the parking map needed stable, recognizable spot IDs that match the project's
+  building layout instead of treating every zone as one generic list.
+- Change: added the frontend layout helper for Adithayathon (L1–L3, 50 spots per floor at the
+  150-space capacity) and Physics (A–C, 30 spots per section), with three-digit L-level codes
+  (`L1-001`) and two-digit Physics codes (`A-01`). The map groups ten spots per page and places
+  five on each side of the center lane.
+- Test: `frontend/src/services/spotLayout.test.ts` checks section sizes, first/last spot codes,
+  and pillar numbering across groups. These are display/layout rules; they do not represent
+  physical sensor data or independently validate live occupancy.
+- Actual result: the 3 Dec frontend suite in the check summary passed with **27 tests**.
+
+### B20. Preserve optional context on an operator spot report (Pinyada, 4 Dec)
+
+- Requirement: an operator needed a way to explain the context behind a spot-status report, and
+  that context should remain visible alongside the report in the log.
+- Change: added an optional, 500-character note to the report form and report-history display.
+  In mock mode it is returned with the report; in API mode the frontend keeps the note in this
+  browser because the API contract does not persist notes. It is therefore not shared with other
+  browsers or stored by the backend.
+- Test: `frontend/src/mock/api.flow.test.ts` checks trimming the note and retaining it in mock
+  report history. The feature was added in commit `2653e53`.
+- Actual result: the test was part of the 4 Dec frontend suite, recorded as **42 tests passed**.
+
+### B21. Do not assign mock operator access from the email text alone (Pinyada, 2 Dec)
+
+- Problem in the mock login behavior: an email containing the word "operator" could be treated as
+  an operator account, even without being the configured demo operator.
+- Change: mock mode now grants the operator role only to the configured demo email with its
+  matching password; other valid demo logins are drivers. Email matching is case-insensitive,
+  whitespace is trimmed, and an empty password is rejected.
+- Test: `frontend/src/mock/api.test.ts` checks the configured credentials, wrong password,
+  ordinary driver email, case normalization, and missing password.
+- Actual result: these tests were included in the 3 Dec frontend suite, recorded as **27 tests
+  passed**.
+
 ### Check summary (3 Dec, after Phase B)
 
 | Check                                       | Command                                               | Result                                                                     |
@@ -336,6 +433,17 @@ Environment note: Docker Hub refused to download `postgres:16` on the dev PC (40
 Docker Desktop's sign-in). The identical official image was pulled from the AWS public mirror
 (`public.ecr.aws/docker/library/postgres:16`) and tagged `postgres:16`; `docker-compose.yml` is unchanged.
 
+### Pinyada follow-up checks (8 Dec)
+
+| Check | Result |
+|---|---|
+| Operator permission/repeated-status UX (B15–B16) | Covered by frontend screen tests and backend permission endpoint tests in commit `4a4cb2c` |
+| Parked-count display and stale last-known count (B17) | Frontend tests pass; backend zone DTO tests pass; database query returns the new count |
+| Background zone refresh (B18) | Cached zones stay visible while refresh is pending or fails; regression tests pass |
+| Frontend full suite, type-check, build | 62 tests pass; type-check and build pass |
+| Backend full suite, type-check, build | 45 tests pass, including 6 integration tests; type-check and build pass |
+| Live process health after refresh fix | Frontend HTTP 200; backend health endpoint `{"status":"ok"}` |
+
 ### Phase A checks (zone-count prototype, before 3 Dec)
 
 | Check                                    | Result                                                                                                                                                                                                           |
@@ -346,6 +454,11 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 | Live API smoke test vs seeded PostgreSQL | login, me, logout, signup, PATCH, zones, accepted and rejected reports, history filters, 401/403/409                                                                                                             |
 | Role scoping                             | ADMIN 122 reports vs. ADT operator 78; PHY operator sees only zone 2; SYSTEM account login 401                                                                                                                   |
 | Browser run, real mode                   | operator login → submit → report log with accepted and rejected rows; driver signup → zones → zone detail → profile saved after reload; driver redirected from `/operator/*`                                     |
+
+Phase A is the earlier zone-count prototype, before the team expanded the workflow to per-spot
+reports and parking sessions in Phase B. These are historical baseline checks, not a separate phase
+that still needs to be run again. The plan documents Phase A and Phase B; it does not define a
+Phase C.
 
 ## Review decisions
 
@@ -358,6 +471,10 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 - **Scope conflict** between `GUIDE_SCOPE.md`/`WORKFLOW.md` (sessions, payment) and README/AGENTS/PLAN
   ("out of scope"). Decision (team, 3 Dec): implement the guide's scope with rules in the database;
   all documents updated to match.
+- Pinyada's 3 Dec `GUIDE_SCOPE.md` was an initial proposal, not a record that the final scope was
+  decided by Pinyada alone. It spelled out the per-spot driver/operator workflow, seeded-building
+  spot labels, and demo-only boundaries (no sensors or real payment verification); the team
+  reviewed the conflict and agreed the expanded session/payment workflow together.
 - **Freshness boundary mismatch** between frontend and DB (see B2). Decision: the frontend displays the
   database status.
 - **Mock session store bug:** the old browser-only session store never set its owner, so sessions were
@@ -397,6 +514,14 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 - **E8. Session state only on the server:** no browser storage outside mock mode, so a reload, another
   device, or an operator release is always reflected.
 
+### 4 Dec operator-report UX decisions (Pinyada)
+
+- **Show permission guidance before submission:** use the authenticated user's reportable-zone list
+  to warn about an unassigned building, while keeping server-side authorization authoritative.
+- **Do not silently block intentional repeated reports:** ask the operator to confirm when the
+  selected spot already has the chosen status; allow the report if they confirm because it can be an
+  intentional re-observation.
+
 ### Phase A decisions (backend, kept from the earlier record)
 
 - **D1.** Three tiers: browser → API → PostgreSQL; the frontend never touches the DB.
@@ -418,9 +543,21 @@ Docker Desktop's sign-in). The identical official image was pulled from the AWS 
 - **Environment:** DB on host port 5434 on the dev PC (5432/5433 taken by local PostgreSQL);
   `docker-compose.yml` reads `${DB_PORT:-5432}`.
 
+### 8 Dec frontend UX decisions (Pinyada)
+
+- **Parked count instead of available count:** the zone summary communicates the number of cars
+  reported parked out of capacity. Keep last-known Occupied reports visible in gray when data is
+  Stale/Unknown, rather than hiding them or presenting them as current; never infer parked cars for
+  spots that have no report.
+- **Polling without a visual reset:** retain the current zone cards while polling in the background.
+  Polling remains in place for cross-user updates, but a refresh should not make the screen look as
+  if it navigated or reloaded.
+- These are presentation and interaction decisions only. They do not change the database's
+  freshness, Full/Stale/Unknown, or reservation rules documented in B1–B14.
+
 ## Member contributions
 
-_Each member writes their own entry. These are intentionally left for the members to complete._
+Member contributions and supporting evidence:
 
 ### Milin Amornruttanadecha
 
@@ -505,15 +642,85 @@ _Each member writes their own entry. These are intentionally left for the member
 
 ### Pinyada Suthisopha-aphorn
 
-- My technical contribution: _to fill in_
-- References: _commits / files_
-- What I inspected: _to fill in_
-- My decision and reason: _to fill in_
-- Supporting evidence: _to fill in_
+#### Pinyada work items and problems evidenced in the project
+
+| # | Date | Type | Problem or task | What I did / evidence |
+|---|---|---|---|---|
+| 1 | 28 Nov | Initial implementation | The repository needed a working frontend foundation for the demo workflow. | Added the initial Vue/Vite screens, shared components, router, stores, API/mock adapter, and styling in `5c3db65`. This was a build task, not a bug report. |
+| 2 | 2 Dec | Mock-mode behavior | Mock role assignment could treat an email containing "operator" as an operator account. | Restricted operator access to the configured demo credentials and added role/login tests; see B21 and commit `86f5b65`. |
+| 3 | 3 Dec | Backend planning / scope planning | The initial guide/workflow and other project instructions described conflicting scope, so backend development needed a clear workflow and requirements to work from. | Wrote the initial `backend/GUIDE_SCOPE.md` as a planning guide for the backend work: it laid out the proposed per-spot reports, driver/session flow, parking layout, and demo boundaries for the backend team to implement against. Also documented the user-facing flow in `frontend/WORKFLOW.md`. The team reviewed the conflict and chose the expanded scope together; this was not my solo decision. |
+| 4 | 3 Dec | Frontend requirement | The spot map needed to use the seeded building sections and spot codes, rather than a generic list. | Implemented the layout/code helper and tests for Adithayathon and Physics; see B19 and commit `0f98c0e`. |
+| 5 | 4 Dec | Navigation/session UX | Drivers needed a clear way to navigate the map and inspect it without starting a second session when one was already active. | Updated zone/map navigation, back links, read-only map behavior, and session shortcuts in `28d9cae`. This is an implementation record; no separate user study was conducted. |
+| 6 | 4 Dec | Operator permission UX + backend support | Operators could choose a zone outside their assignment and only learn about the restriction after submission. | Added the permission lookup endpoint and frontend guidance; server-side report authorization remains authoritative. See B15 and `4a4cb2c`. |
+| 7 | 4 Dec | Operator report UX | Repeating the status already shown for a spot could be submitted without confirmation. | Kept repeat reports allowed but added a confirmation step, with tests for cancel, confirm, and changed status. See B16 and `4a4cb2c`. |
+| 8 | 4 Dec | Report context | A status report had no optional operator context visible in its history. | Added a note field and mock-history test. In API mode the note is browser-local, not persisted by the backend; see B20 and `2653e53`. |
+| 9 | 8 Dec | Zone-count meaning | The zone summary showed available spaces/capacity, but the requested display was parked cars/capacity; stale counts should remain visible as last-known data. | Changed the API and frontend count to parked/capacity and display stale counts in gray; see B17. |
+| 10 | 8 Dec | Refresh behavior observed while running the site | The zone cards disappeared during the existing 10-second polling refresh, making the page look like it was repeatedly reloading. | Kept cached cards visible during background refresh and added a regression test; see B18. |
+
+- My technical contribution:
+  - **Planning and design:** wrote the initial `backend/GUIDE_SCOPE.md` and
+    `frontend/WORKFLOW.md` to describe the parking workflow and the proposed scope,
+    as a plan/reference for the backend team to use when implementing the backend
+    workflow. It outlined per-spot operator reports, driver spot selection and session
+    behavior, building-specific spot labels, and the demo-only boundary (no sensors or
+    real payment verification). I also documented the user-facing flow and contributed
+    the Figma design for the frontend, as recorded in the team responsibilities in
+    `README.md`.
+    The team reviewed and chose the expanded spot/session scope; later implementation and
+    shared scope decisions should not be attributed to me alone.
+  - **Frontend:** scaffolded the Vue/Vite frontend and implemented its screens, shared
+    components, router, stores, mock/API adapter, spot layout, and styling. I continued
+    frontend work to support the spot-based workflow, including seeded-building spot
+    codes/layout, read-only parking-map navigation while a driver has an active session,
+    and operator-report experience. This included permission-aware zone selection,
+    feedback when an operator repeats the current spot status, and an optional report note
+    (browser-local in API mode because the backend contract does not store it). I added or
+    updated related frontend tests and workflow/API documentation.
+  - **Supporting backend work:** added `GET /operator/spot-reports/permissions`, which
+    returns active assigned zone IDs for operators and active zone IDs for admins. This
+    lets the frontend show reportable zones; the backend's existing report-submission
+    authorization remains responsible for enforcing access.
+- References: commits `5c3db65` (initial frontend scaffold), `0f98c0e` (scope,
+  workflow and frontend spot-flow changes), `28d9cae` (parking-map navigation),
+  `4a4cb2c` (operator permission and repeated-report flows), `2653e53` (operator note
+  and related frontend changes), and `c387ceb` (spot-layout cleanup);
+  `backend/GUIDE_SCOPE.md`; `frontend/WORKFLOW.md`; `frontend/src/`;
+  `backend/src/repositories/spotReports.repository.ts`;
+  `backend/src/routes/operatorReports/spotReports.{routes,controller,service}.ts`;
+  `backend/src/repositories/zones.repository.ts`; `backend/src/routes/zones/zones.service.ts`;
+  `backend/tests/{spotReports,zones}.test.ts`; `frontend/src/services/freshness.ts`;
+  `frontend/src/stores/parking.ts`; `frontend/src/views/Screens.vue`;
+  `frontend/src/{services/freshness,stores/parking,views/Screens}.test.ts`.
+- What I inspected: I reviewed the existing frontend and the operator-to-driver workflow
+  while documenting the scope, then used the implemented screens and API contract to
+  refine navigation, spot selection, and operator-report feedback. For the permission
+  flow, I checked that the UI's reportable-zone list came from the authenticated user's
+  backend permissions, while report submission continued to be authorized server-side.
+  On 8 Dec, I ran the site, noticed the zone screen clearing during its polling refresh,
+  and checked the zone-count meaning against the intended driver-facing display.
+- My decision and reason: I documented the workflow before implementation so the team
+  could agree on how operators report a specific spot and how drivers use that
+  information. In the operator UI, I used backend-provided permissions to avoid inviting
+  users to submit reports for zones they cannot access, while retaining backend
+  authorization as the actual enforcement. Repeated status reports remain possible, but
+  the UI gives the operator context before submission. For the zone summary, I chose to
+  show the parked count, retain it as muted last-known information when stale, and keep
+  cached zone cards visible during polling rather than making the whole screen appear to
+  reload.
+- Supporting evidence: the initial scope/workflow and frontend files are recorded in
+  commits `0f98c0e` and `5c3db65`; spot-map navigation is in `28d9cae`; the permission
+  endpoint and operator/admin tests are in `4a4cb2c`; the optional operator note and its
+  mock-flow test are in `2653e53`. The 8 Dec parked-count and polling changes are covered
+  by B17–B18 and the Pinyada follow-up check summary above. Commit `4a4cb2c` records Copilot
+  as a co-author. The README lists my team role as Figma design and frontend. The design file is
+  [On phone — Parkly Figma design](https://www.figma.com/design/q6ThdwVWbOzY2SX6i116sC/On-phone?node-id=0-1&t=0SAPYwphTD3oXvTQ-1)
+  (shared as Anyone can view).
 
 ## AI use
 
-- Tools used: Claude Code (Claude Opus 5.5) on 3 Dec; _other tools used earlier: to fill in_.
+- Tools used: Claude Code (Claude Opus 5.5) on 3 Dec; GitHub Copilot in VS Code for later
+  frontend work, including the changes documented in B17–B18. The `4a4cb2c` commit also records
+  Copilot as a co-author. Other AI use from earlier stages is not fully recorded.
 - How they helped (3 Dec): reviewed the whole repository and ran all available checks; found the
   broken operator → driver path, the scope conflict and the freshness boundary mismatch; following
   the team's written specification, drafted `database/04_spots_sessions.sql`, its SQL tests, the
@@ -527,15 +734,22 @@ _Each member writes their own entry. These are intentionally left for the member
 
 ## User feedback
 
-**PENDING.** Planned: a student driver (or a classmate as a clearly identified proxy) is shown three
-simulated situations (fresh availability, a stale zone, an unknown zone) and asked which car park
-they would drive to, then completes "take a spot and finish the session". Record: user role, task,
-one concrete observation, and the change it led to (or why none).
+**Internal workflow walkthrough (self-test; not an external user study).**
 
-- User role: _to fill in_
-- Task attempted: _to fill in_
-- Observation: _to fill in_
-- Response: _to fill in_
+- User role: Project member testing the site as both a driver and an operator.
+- Task attempted: Use the driver flow to take a parking spot, then use the operator flow to report
+  that same spot as Available after the driver has parked, and check the result in the driver flow.
+- Observation: The operator's accepted Available report closes the active session for that spot;
+  the spot is released and the driver's app returns to the zone list. This matches the intended
+  operator-release workflow (B4).
+- Response: Confirmed that the operator-to-driver workflow works across the shared API/database.
+  This walkthrough did not include an independent participant, so it is recorded as internal
+  functional testing rather than external user feedback. No separate product change was made from
+  this walkthrough alone.
+
+**PENDING — external user/proxy feedback.** Still planned: show a student driver (or a classmate
+as a clearly identified proxy) fresh, stale, and unknown parking situations, ask which car park
+they would choose, and record their observation and any resulting change.
 
 ## Checkpoint update
 
@@ -543,15 +757,25 @@ _To fill in from the checkpoint submission of 26 Nov._
 
 ## Final status
 
-_Draft — update before the 6 Dec submission._
+**Final status (8 December 2026).**
 
 - What works: per-spot operator reports with DB validation (B1); driver zone list and spot map from
   spot reports with 10 s polling, Stale/Unknown never shown as Full (B2); parking sessions with
   conflict-safe reservation (B3), Stop, demo fee and self-confirmed demo payment, operator release
   (B4); demo data kept fresh by a simulated sensor (B5, B9); data current right after every change
   (B8); several accounts logged in at once stay separate (B10); verified end to end through the live
-  API (B6), by mutation testing (B7) and by manual browser testing (Milin, 3 and 4 Dec).
-- Not yet done: a recorded user/proxy walkthrough (User feedback), member entries for Aleksei and
-  Pinyada, the checkpoint update.
-- What user feedback revealed: _pending_.
-- What we would improve next: _to fill in_ (e.g. push updates instead of polling, login rate limiting).
+  API (B6), by mutation testing (B7) and by manual browser testing (Milin, 3 and 4 Dec). The
+  operator form provides permission and repeated-report feedback (B15–B16); the zone summary shows
+  parked cars out of capacity, including a gray last-known count for stale data (B17); background
+  polling no longer hides already-loaded zone cards (B18); and the frontend work also covers
+  building-specific spot layout, operator notes, and mock-role handling (B19–B21). Pinyada's 8 Dec
+  frontend and backend suites, type-checks and builds passed (see follow-up checks).
+- Not yet done: an external user/proxy feedback session and the checkpoint update from 26 Nov.
+  The internal driver/operator workflow walkthrough is recorded above, but is not presented as an
+  independent user study.
+- What the internal walkthrough revealed: the operator can report a parked spot as Available, which
+  closes the session and returns the driver's app to the zone list. The 8 Dec site run also revealed
+  that periodic polling visually cleared the zone list; B18 records the fix. No external participant
+  feedback has been collected.
+- What we would improve next: conduct the planned external user/proxy walkthrough; consider push
+  updates instead of 10-second polling and add login rate limiting.
